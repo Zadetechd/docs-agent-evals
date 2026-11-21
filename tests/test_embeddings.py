@@ -5,6 +5,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from google.genai import errors as genai_errors
 
 from app.embeddings import (
     GeminiEmbedder,
@@ -103,10 +104,11 @@ def test_build_embedding_text_with_and_without_heading():
 # ---- Gemini, with a fake client (no SDK, no network, no key) ----
 
 
-class FakeApiError(Exception):
-    def __init__(self, code, message="boom"):
-        super().__init__(message)
-        self.code = code
+def rate_limit_error():
+    # A real google-genai 429 error, built the way the SDK builds it.
+    return genai_errors.ClientError(
+        429, {"error": {"code": 429, "message": "slow down", "status": "RESOURCE_EXHAUSTED"}}
+    )
 
 
 class FakeClient:
@@ -136,7 +138,7 @@ def make_gemini(client, sleeps=None, key="SECRET-KEY-123"):
 
 def test_gemini_retries_429_with_waits():
     sleeps = []
-    client = FakeClient([FakeApiError(429), FakeApiError(429), None])
+    client = FakeClient([rate_limit_error(), rate_limit_error(), None])
     vec = make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == [2, 4]
     assert len(client.calls) == 3
@@ -145,7 +147,7 @@ def test_gemini_retries_429_with_waits():
 
 def test_gemini_gives_up_after_three_retries():
     sleeps = []
-    client = FakeClient([FakeApiError(429)] * 4)
+    client = FakeClient([rate_limit_error()] * 4)
     with pytest.raises(RuntimeError):
         make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == [2, 4, 8]
@@ -154,8 +156,23 @@ def test_gemini_gives_up_after_three_retries():
 
 def test_gemini_non_429_not_retried():
     sleeps = []
-    client = FakeClient([FakeApiError(500, "server broke")])
-    with pytest.raises(FakeApiError):
+    err = genai_errors.ServerError(
+        500, {"error": {"code": 500, "message": "server broke", "status": "INTERNAL"}}
+    )
+    client = FakeClient([err])
+    with pytest.raises(genai_errors.ServerError):
+        make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == []
+    assert len(client.calls) == 1
+
+
+def test_gemini_client_error_400_not_retried():
+    err = genai_errors.ClientError(
+        400, {"error": {"code": 400, "message": "bad request", "status": "INVALID_ARGUMENT"}}
+    )
+    sleeps = []
+    client = FakeClient([err])
+    with pytest.raises(genai_errors.ClientError):
         make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == []
     assert len(client.calls) == 1
@@ -198,7 +215,7 @@ def test_gemini_task_types_and_dimension():
 
 def test_gemini_key_not_in_error_message():
     key = "SECRET-KEY-123"
-    for script, exc_type in (([FakeApiError(429)] * 4, RuntimeError),):
+    for script, exc_type in (([rate_limit_error()] * 4, RuntimeError),):
         with pytest.raises(exc_type) as info:
             make_gemini(FakeClient(script), key=key).embed_query("hi")
         assert key not in str(info.value)
