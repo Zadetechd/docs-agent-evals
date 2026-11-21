@@ -1,0 +1,50 @@
+import pytest
+from pydantic import ValidationError
+
+from tests.conftest import make_settings
+
+
+def test_defaults_use_mock_and_hash(settings):
+    assert settings.llm_provider == "mock"
+    assert settings.embedding_provider == "hash"
+    assert settings.embedding_dim == 768
+
+
+def test_gemini_without_key_is_rejected():
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
+        make_settings(llm_provider="gemini")
+
+
+def test_gemini_embeddings_without_key_is_rejected():
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
+        make_settings(embedding_provider="gemini")
+
+
+def test_blank_key_counts_as_missing():
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
+        make_settings(llm_provider="gemini", gemini_api_key="   ")
+
+
+def test_claude_without_key_is_rejected():
+    with pytest.raises(ValidationError, match="ANTHROPIC_API_KEY"):
+        make_settings(llm_provider="claude")
+
+
+def test_key_is_hidden_when_printed():
+    s = make_settings(llm_provider="gemini", gemini_api_key="super-secret-value")
+    assert "super-secret-value" not in repr(s)
+
+
+def test_wrong_embedding_dim_is_rejected():
+    with pytest.raises(ValidationError, match="EMBEDDING_DIM"):
+        make_settings(embedding_dim=1536)
+
+
+def test_overlap_must_be_smaller_than_chunk():
+    with pytest.raises(ValidationError, match="CHUNK_OVERLAP_WORDS"):
+        make_settings(chunk_size_words=100, chunk_overlap_words=100)
+
+
+def test_unknown_provider_is_rejected():
+    with pytest.raises(ValidationError):
+        make_settings(llm_provider="openai")

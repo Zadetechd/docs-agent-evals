@@ -1,0 +1,38 @@
+-- Database tables for the docs agent.
+-- Safe to run more than once: every statement checks if the thing already exists.
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- One row per source document (one markdown page).
+CREATE TABLE IF NOT EXISTS documents (
+    id           SERIAL PRIMARY KEY,
+    slug         TEXT NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9_-]{1,120}$'),
+    title        TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 300),
+    source_path  TEXT NOT NULL CHECK (length(source_path) BETWEEN 1 AND 500),
+    -- A fingerprint of the file content, so we can tell if a page changed.
+    content_hash CHAR(64) NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- One row per chunk (a small piece of a document) with its embedding.
+-- chunk_set lets us store different chunkings side by side, for example
+-- "w600" (600 word chunks) and "w200" (200 word chunks), so eval runs can compare them.
+CREATE TABLE IF NOT EXISTS chunks (
+    id          BIGSERIAL PRIMARY KEY,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    chunk_set   TEXT NOT NULL CHECK (chunk_set ~ '^[a-z0-9_-]{1,40}$'),
+    chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
+    heading     TEXT CHECK (heading IS NULL OR length(heading) <= 300),
+    content     TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 20000),
+    word_count  INTEGER NOT NULL CHECK (word_count > 0),
+    embedding   vector(768) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- The same chunk can never be stored twice for the same set.
+    UNIQUE (document_id, chunk_set, chunk_index)
+);
+
+-- Fast "find the most similar chunks" index (cosine distance).
+CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
+    ON chunks USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks (chunk_set);

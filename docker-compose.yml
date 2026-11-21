@@ -1,0 +1,23 @@
+# Postgres 16 with the pgvector extension.
+# Only bound to localhost so the database is not exposed to your network.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: docs_agent_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-docs_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file}
+      POSTGRES_DB: ${POSTGRES_DB:-docs_agent}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-docs_owner} -d ${POSTGRES_DB:-docs_agent}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
