@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.4",
     "psycopg[binary]>=3.2",
     "pgvector>=0.3",
+    "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]

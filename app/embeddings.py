@@ -1,0 +1,166 @@
+"""Turn text into vectors (lists of numbers) so we can search by meaning.
+
+Two providers:
+- hash: no network, no key. Good for tests and offline runs. It only matches shared words.
+- gemini: real semantic embeddings from Google.
+
+Every vector has exactly 768 numbers and length 1, because the database column is
+created with that size and cosine search works best on unit-length vectors.
+"""
+
+import hashlib
+import math
+import re
+import time
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from pydantic import SecretStr
+
+EMBEDDING_DIM = 768
+GEMINI_BATCH_SIZE = 100
+# Seconds to wait before retry 1, 2 and 3 when Google says "too many requests".
+RETRY_WAITS = (2, 4, 8)
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+class Embedder(Protocol):
+    name: str
+    model: str
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+    def embed_query(self, text: str) -> list[float]: ...
+
+
+def build_embedding_text(title: str, heading: str | None, content: str) -> str:
+    """Text that gets embedded for one chunk.
+
+    We add the page title and section heading in front of the content, because a
+    chunk like "Use it with a list" means little alone but a lot with its heading.
+    Ingestion calls this for every embedder. Only the raw content is stored in
+    chunks.content, so answers and citations show the original text.
+    """
+    head = f"{title} > {heading}" if heading else title
+    return f"{head}\n\n{content}"
+
+
+def _normalise(vec: list[float]) -> list[float]:
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0:
+        raise ValueError("Cannot normalise a zero vector.")
+    return [x / norm for x in vec]
+
+
+class HashEmbedder:
+    """Counts words into 768 buckets. Deterministic and offline.
+
+    We use hashlib, never Python's built-in hash(), because the built-in one gives
+    different numbers on every program start and would break stored vectors.
+    """
+
+    name = "hash"
+
+    def __init__(self, model: str = "hash-768") -> None:
+        self.model = model
+
+    def _embed(self, text: str) -> list[float]:
+        vec = [0.0] * EMBEDDING_DIM
+        for word in _WORD_RE.findall(text.lower()):
+            digest = hashlib.blake2b(word.encode("utf-8"), digest_size=8).digest()
+            vec[int.from_bytes(digest, "big") % EMBEDDING_DIM] += 1.0
+        if not any(vec):
+            # No words: use a fixed unit vector so we never divide by zero.
+            vec[0] = 1.0
+            return vec
+        return _normalise(vec)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    # The google-genai SDK errors carry the HTTP status in a `code` attribute.
+    # Other HTTP libraries use `status_code`. Checking the attribute (not the
+    # exception class) keeps this working with a simple fake error in tests,
+    # and means we never need to import the SDK here.
+    return getattr(exc, "code", None) == 429 or getattr(exc, "status_code", None) == 429
+
+
+class GeminiEmbedder:
+    name = "gemini"
+
+    def __init__(
+        self,
+        api_key: SecretStr | str,
+        model: str,
+        sleep: Callable[[float], None] = time.sleep,
+        client: Any = None,
+    ) -> None:
+        self.model = model
+        self._sleep = sleep
+        if client is None:
+            # Imported here so tests and hash-only runs do not need the SDK.
+            from google import genai
+
+            key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
+            client = genai.Client(api_key=key)
+        self._client = client
+
+    def _embed_batch(self, batch: list[str], task_type: str) -> list[list[float]]:
+        config = {"task_type": task_type, "output_dimensionality": EMBEDDING_DIM}
+        response = self._call_with_retry(batch, config)
+        embeddings = response.embeddings
+        if embeddings is None or len(embeddings) != len(batch):
+            raise ValueError("Embedding service returned a different number of vectors.")
+        out: list[list[float]] = []
+        for emb in embeddings:
+            values = list(emb.values)
+            if len(values) != EMBEDDING_DIM:
+                raise ValueError(f"Embedding has {len(values)} numbers, expected {EMBEDDING_DIM}.")
+            out.append(_normalise([float(v) for v in values]))
+        return out
+
+    def _call_with_retry(self, batch: list[str], config: dict[str, Any]) -> Any:
+        retries = 0
+        while True:
+            try:
+                return self._client.models.embed_content(
+                    model=self.model, contents=batch, config=config
+                )
+            except Exception as exc:
+                if not _is_rate_limit(exc):
+                    raise
+                if retries >= len(RETRY_WAITS):
+                    # Fresh generic error: never pass on text that might hold request details.
+                    raise RuntimeError("Embedding service rate limit: retries used up.") from None
+                self._sleep(RETRY_WAITS[retries])
+                retries += 1
+
+    def _embed_all(self, texts: list[str], task_type: str) -> list[list[float]]:
+        out: list[list[float]] = []
+        for i in range(0, len(texts), GEMINI_BATCH_SIZE):
+            out.extend(self._embed_batch(texts[i : i + GEMINI_BATCH_SIZE], task_type))
+        return out
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._embed_all(texts, "RETRIEVAL_DOCUMENT")
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed_all([text], "RETRIEVAL_QUERY")[0]
+
+
+def get_embedder(settings: Any) -> Embedder:
+    provider = settings.embedding_provider
+    if provider == "hash":
+        return HashEmbedder()
+    if provider == "gemini":
+        return GeminiEmbedder(
+            api_key=settings.gemini_api_key.get_secret_value(),
+            model=settings.embedding_model,
+        )
+    raise ValueError(f"Unknown embedding provider: {provider!r}")

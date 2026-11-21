@@ -1,0 +1,207 @@
+import math
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from app.embeddings import (
+    GeminiEmbedder,
+    HashEmbedder,
+    build_embedding_text,
+    get_embedder,
+)
+from tests.conftest import make_settings
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def norm(v):
+    return math.sqrt(sum(x * x for x in v))
+
+
+def test_hash_dim_768():
+    assert len(HashEmbedder().embed_query("hello world")) == 768
+
+
+def test_hash_is_normalised():
+    assert norm(HashEmbedder().embed_query("path parameters in fastapi")) == pytest.approx(1.0)
+
+
+def test_hash_deterministic_across_calls():
+    e = HashEmbedder()
+    assert e.embed_query("query parameters") == e.embed_query("query parameters")
+
+
+def test_hash_deterministic_across_processes():
+    # Python's built-in hash() changes per process; hashlib must not.
+    code = (
+        "from app.embeddings import HashEmbedder;"
+        "v=HashEmbedder().embed_query('query parameters');"
+        "print([i for i,x in enumerate(v) if x])"
+    )
+    outs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            cwd=ROOT,
+        ).stdout
+        for seed in ("1", "2")
+    }
+    assert len(outs) == 1
+
+
+def test_hash_same_for_doc_and_query():
+    e = HashEmbedder()
+    assert e.embed_documents(["some text here"])[0] == e.embed_query("some text here")
+
+
+def test_hash_shared_words_closer_than_unrelated():
+    e = HashEmbedder()
+    q = e.embed_query("how to declare path parameters")
+    related = e.embed_query("path parameters are declared with curly braces")
+    unrelated = e.embed_query("database migrations and deployment of containers")
+    assert dot(q, related) > dot(q, unrelated)
+
+
+def test_hash_empty_text_ok():
+    v = HashEmbedder().embed_query("")
+    assert len(v) == 768
+    assert norm(v) == pytest.approx(1.0)
+    assert HashEmbedder().embed_query("!!! ???") == v
+
+
+def test_get_embedder_returns_hash_by_default():
+    e = get_embedder(make_settings())
+    assert isinstance(e, HashEmbedder)
+    assert e.name == "hash"
+
+
+def test_get_embedder_unknown_provider_raises():
+    with pytest.raises(ValueError):
+        get_embedder(SimpleNamespace(embedding_provider="nope"))
+
+
+def test_embed_documents_empty_list():
+    assert HashEmbedder().embed_documents([]) == []
+
+
+def test_build_embedding_text_with_and_without_heading():
+    assert build_embedding_text("Title", "Head", "Body") == "Title > Head\n\nBody"
+    assert build_embedding_text("Title", None, "Body") == "Title\n\nBody"
+    assert build_embedding_text("Title", "", "Body") == "Title\n\nBody"
+
+
+# ---- Gemini, with a fake client (no SDK, no network, no key) ----
+
+
+class FakeApiError(Exception):
+    def __init__(self, code, message="boom"):
+        super().__init__(message)
+        self.code = code
+
+
+class FakeClient:
+    """Mimics client.models.embed_content. `script` items are exceptions or None (success)."""
+
+    def __init__(self, script=None, dim=768, value=3.0):
+        self.script = list(script or [])
+        self.dim = dim
+        self.value = value
+        self.calls = []
+        self.models = self
+
+    def embed_content(self, model, contents, config):
+        self.calls.append({"model": model, "contents": list(contents), "config": config})
+        if self.script:
+            item = self.script.pop(0)
+            if item is not None:
+                raise item
+        emb = [SimpleNamespace(values=[self.value] * self.dim) for _ in contents]
+        return SimpleNamespace(embeddings=emb)
+
+
+def make_gemini(client, sleeps=None, key="SECRET-KEY-123"):
+    sleeps = sleeps if sleeps is not None else []
+    return GeminiEmbedder(key, "gemini-embedding-001", sleep=sleeps.append, client=client)
+
+
+def test_gemini_retries_429_with_waits():
+    sleeps = []
+    client = FakeClient([FakeApiError(429), FakeApiError(429), None])
+    vec = make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == [2, 4]
+    assert len(client.calls) == 3
+    assert len(vec) == 768
+
+
+def test_gemini_gives_up_after_three_retries():
+    sleeps = []
+    client = FakeClient([FakeApiError(429)] * 4)
+    with pytest.raises(RuntimeError):
+        make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == [2, 4, 8]
+    assert len(client.calls) == 4
+
+
+def test_gemini_non_429_not_retried():
+    sleeps = []
+    client = FakeClient([FakeApiError(500, "server broke")])
+    with pytest.raises(FakeApiError):
+        make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == []
+    assert len(client.calls) == 1
+
+
+def test_gemini_batches_of_100():
+    client = FakeClient()
+    out = make_gemini(client).embed_documents([f"t{i}" for i in range(250)])
+    assert [len(c["contents"]) for c in client.calls] == [100, 100, 50]
+    assert len(out) == 250
+
+
+def test_gemini_output_is_renormalised():
+    out = make_gemini(FakeClient(value=3.0)).embed_documents(["a"])[0]
+    assert norm(out) == pytest.approx(1.0)
+
+
+def test_gemini_wrong_size_vector_raises():
+    with pytest.raises(ValueError):
+        make_gemini(FakeClient(dim=3072)).embed_documents(["a"])
+
+
+def test_gemini_wrong_count_raises():
+    client = FakeClient()
+    client.embed_content = lambda model, contents, config: SimpleNamespace(embeddings=[])
+    with pytest.raises(ValueError):
+        make_gemini(client).embed_documents(["a"])
+
+
+def test_gemini_task_types_and_dimension():
+    client = FakeClient()
+    g = make_gemini(client)
+    g.embed_documents(["a"])
+    g.embed_query("b")
+    assert client.calls[0]["config"]["task_type"] == "RETRIEVAL_DOCUMENT"
+    assert client.calls[1]["config"]["task_type"] == "RETRIEVAL_QUERY"
+    assert all(c["config"]["output_dimensionality"] == 768 for c in client.calls)
+    assert client.calls[0]["model"] == "gemini-embedding-001"
+
+
+def test_gemini_key_not_in_error_message():
+    key = "SECRET-KEY-123"
+    for script, exc_type in (([FakeApiError(429)] * 4, RuntimeError),):
+        with pytest.raises(exc_type) as info:
+            make_gemini(FakeClient(script), key=key).embed_query("hi")
+        assert key not in str(info.value)
+    with pytest.raises(ValueError) as info:
+        make_gemini(FakeClient(dim=5), key=key).embed_query("hi")
+    assert key not in str(info.value)
