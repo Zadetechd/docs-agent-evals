@@ -1,5 +1,6 @@
 """Tests for search input checks and output formatting. No database needed."""
 
+import psycopg
 import pytest
 from pydantic import ValidationError
 
@@ -73,3 +74,20 @@ def test_cli_error_is_one_line_without_traceback(monkeypatch, capsys):
     assert search_cli.main(["q"]) == 1
     err = capsys.readouterr().err
     assert err == "Error: ValueError: first line\n"
+
+
+def test_format_error_validation_error_prints_class_name_only():
+    with pytest.raises(ValidationError) as info:
+        search("   ", "w600", 5, embedder=_FailEmbedder())
+    out = search_cli.format_error(info.value)
+    assert out == "Error: ValidationError"
+
+
+def test_cli_database_error_prints_class_name_only(monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "10.1.2.3" failed, user "bob"')
+
+    monkeypatch.setattr(search_cli, "search", boom)
+    assert search_cli.main(["q"]) == 1
+    err = capsys.readouterr().err
+    assert err == "Error: OperationalError\n"

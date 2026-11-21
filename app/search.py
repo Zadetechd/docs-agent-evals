@@ -8,6 +8,9 @@ import re
 import sys
 import unicodedata
 
+import psycopg
+from pydantic import ValidationError
+
 from app.config import get_settings
 from app.retrieval import RetrievedChunk, search
 
@@ -37,7 +40,14 @@ def format_result(rank: int, chunk: RetrievedChunk) -> str:
 
 
 def format_error(exc: Exception) -> str:
-    """Short one line: error class plus the first line of the message only."""
+    """Short one line: error class plus the first line of the message only.
+
+    Database errors print only the class name, because libpq messages can
+    include the host and user name. Validation errors do the same, because
+    their messages can repeat the bad input value (for example a URL).
+    """
+    if isinstance(exc, psycopg.Error | ValidationError):
+        return f"Error: {type(exc).__name__}"
     lines = str(exc).strip().splitlines()
     first = make_preview(lines[0], 200) if lines else ""
     return f"Error: {type(exc).__name__}: {first}" if first else f"Error: {type(exc).__name__}"
