@@ -1,0 +1,94 @@
+"""Find the chunks of the docs that are closest in meaning to a question.
+
+This is the only place the agent reads chunks from the database. It uses the
+READER account (read-only), never the owner account, so even a bug here cannot
+change stored data.
+"""
+
+import math
+from typing import Annotated
+
+from pgvector import Vector
+from pgvector.psycopg import register_vector
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from app.config import get_settings
+from app.db import connect
+from app.embeddings import EMBEDDING_DIM, Embedder, get_embedder
+
+MAX_QUERY_CHARS = 1000
+
+# Same rule as the CHECK on chunks.chunk_set in schema.sql.
+ChunkSetName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_-]{1,40}$")]
+
+# All values are sent as bound parameters, so text can never change the SQL itself.
+SEARCH_SQL = """
+SELECT c.id, d.slug, c.heading, c.content, 1 - (c.embedding <=> %s) AS score
+FROM chunks c
+JOIN documents d ON d.id = c.document_id
+WHERE c.chunk_set = %s
+ORDER BY c.embedding <=> %s
+LIMIT %s
+"""
+
+
+class SearchRequest(BaseModel):
+    """Checks the inputs before any embedding call or database call happens."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Annotated[str, Field(max_length=MAX_QUERY_CHARS)]
+    chunk_set: ChunkSetName
+    top_k: Annotated[int, Field(ge=1, le=20)]
+
+    @field_validator("query")
+    @classmethod
+    def query_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("query must not be empty")
+        return value
+
+
+class RetrievedChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    chunk_id: int
+    doc_slug: str
+    heading: str | None
+    content: str
+    # 1 minus cosine distance: higher means closer in meaning.
+    score: float
+
+
+def search(
+    query: str, chunk_set: str, top_k: int, embedder: Embedder | None = None
+) -> list[RetrievedChunk]:
+    """Return the top_k closest chunks of one chunk_set, best first."""
+    request = SearchRequest(query=query, chunk_set=chunk_set, top_k=top_k)
+
+    if embedder is None:
+        embedder = get_embedder(get_settings())
+    # Raw question text, no title prefix: only stored chunks get the title prefix.
+    vector = embedder.embed_query(request.query.strip())
+    if len(vector) != EMBEDDING_DIM or not all(math.isfinite(x) for x in vector):
+        raise ValueError("Embedder returned an invalid vector.")
+    query_vector = Vector(vector)
+
+    reader_url = str(get_settings().reader_database_url)
+    with connect(reader_url) as conn:
+        register_vector(conn)
+        rows = conn.execute(
+            SEARCH_SQL, (query_vector, request.chunk_set, query_vector, request.top_k)
+        ).fetchall()
+
+    results = []
+    for chunk_id, slug, heading, content, raw_score in rows:
+        score = float(raw_score)
+        if not math.isfinite(score):
+            raise ValueError("Database returned a non-finite score.")
+        results.append(
+            RetrievedChunk(
+                chunk_id=chunk_id, doc_slug=slug, heading=heading, content=content, score=score
+            )
+        )
+    return results
