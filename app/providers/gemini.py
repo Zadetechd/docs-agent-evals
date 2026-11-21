@@ -1,0 +1,128 @@
+"""Gemini provider (google-genai SDK) with function calling.
+
+We turn off the SDK's automatic function calling on purpose: the agent loop must
+run the tools itself, so it can validate arguments, count steps and log each call.
+"""
+
+from typing import Any
+
+from pydantic import SecretStr
+
+from app.providers.base import Message, ProviderError, ProviderReply, ToolCall, ToolSpec
+
+# The google-genai HTTP timeout is in MILLISECONDS (see HttpOptions.timeout).
+# Passing 60 would mean 60 ms, so we convert from seconds.
+_MS_PER_SECOND = 1000
+
+
+class GeminiProvider:
+    name = "gemini"
+
+    def __init__(
+        self,
+        api_key: SecretStr | str,
+        model: str,
+        client: Any = None,
+        timeout_seconds: int = 60,
+    ) -> None:
+        self.model = model
+        self._timeout_ms = int(timeout_seconds * _MS_PER_SECOND)
+        if client is None:
+            # Imported here so tests and mock-only runs do not need the SDK.
+            from google import genai
+
+            key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
+            client = genai.Client(api_key=key)
+        self._client = client
+
+    def _tools(self, tools: list[ToolSpec]) -> list[dict[str, Any]]:
+        declarations = [
+            {
+                "name": t.name,
+                "description": t.description,
+                # parameters_json_schema takes a plain JSON schema as it is.
+                "parameters_json_schema": t.json_schema,
+            }
+            for t in tools
+        ]
+        return [{"function_declarations": declarations}]
+
+    def _contents(self, messages: list[Message]) -> list[dict[str, Any]]:
+        contents: list[dict[str, Any]] = []
+        for m in messages:
+            if m["role"] == "user":
+                contents.append({"role": "user", "parts": [{"text": m["text"]}]})
+            elif m["role"] == "assistant":
+                if "tool_name" in m:
+                    part: dict[str, Any] = {
+                        "function_call": {
+                            "id": m.get("tool_call_id"),
+                            "name": m["tool_name"],
+                            "args": m.get("tool_args", {}),
+                        }
+                    }
+                else:
+                    part = {"text": m.get("text", "")}
+                contents.append({"role": "model", "parts": [part]})
+            else:
+                contents.append(
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "function_response": {
+                                    "id": m["tool_call_id"],
+                                    "name": m["tool_name"],
+                                    "response": {"result": m["text"]},
+                                }
+                            }
+                        ],
+                    }
+                )
+        return contents
+
+    def next_step(
+        self, system: str, messages: list[Message], tools: list[ToolSpec]
+    ) -> ProviderReply:
+        config = {
+            "system_instruction": system,
+            "tools": self._tools(tools),
+            "automatic_function_calling": {"disable": True},
+            "http_options": {"timeout": self._timeout_ms},
+        }
+        try:
+            response = self._client.models.generate_content(
+                model=self.model, contents=self._contents(messages), config=config
+            )
+            return self._to_reply(response)
+        except ProviderError:
+            raise
+        except Exception as exc:
+            # Only the class name: the message text may hold request details.
+            raise ProviderError(f"Gemini request failed ({type(exc).__name__}).") from None
+
+    def _to_reply(self, response: Any) -> ProviderReply:
+        usage = getattr(response, "usage_metadata", None)
+        input_tokens = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0
+        output_tokens = (getattr(usage, "candidates_token_count", None) or 0) if usage else 0
+
+        candidates = getattr(response, "candidates", None) or []
+        content = getattr(candidates[0], "content", None) if candidates else None
+        parts = (getattr(content, "parts", None) or []) if content else []
+
+        for part in parts:
+            call = getattr(part, "function_call", None)
+            if call is not None and getattr(call, "name", None):
+                return ProviderReply(
+                    tool_call=ToolCall(name=call.name, args=dict(call.args or {})),
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                )
+
+        # Skip "thought" parts: they are the model's private notes, not the answer.
+        text = "".join(
+            p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", None)
+        )
+        if not text:
+            raise ProviderError("Gemini returned an empty reply.")
+        return ProviderReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
