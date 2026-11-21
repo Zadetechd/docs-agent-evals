@@ -17,7 +17,7 @@ from app import db
 from app.config import get_settings
 from app.embeddings import HashEmbedder
 from app.ingest import ingest_corpus
-from app.retrieval import search
+from app.retrieval import EmbedderMismatchError, search
 
 pytestmark = pytest.mark.db
 
@@ -104,6 +104,55 @@ def test_invalid_chunk_set_rejected(bad):
 def test_top_k_out_of_range_rejected(bad):
     with pytest.raises(ValidationError):
         search("cors", "w600", bad, HashEmbedder())
+
+
+class _OtherEmbedder(HashEmbedder):
+    """Gives valid 768 unit vectors but claims to be a different embedder."""
+
+    @property
+    def embedder_id(self) -> str:
+        return "gemini-embedding-001-768"
+
+
+def test_every_chunk_records_the_embedder(chunk_set, owner_url):
+    with db.connect(owner_url) as conn:
+        ids = conn.execute(
+            "SELECT DISTINCT embedder FROM chunks WHERE chunk_set = %s", (chunk_set,)
+        ).fetchall()
+    assert ids == [("hash-768",)]
+
+
+def test_search_with_a_different_embedder_is_refused(chunk_set):
+    with pytest.raises(EmbedderMismatchError) as info:
+        search(CORS_QUESTION, chunk_set, 3, _OtherEmbedder())
+    message = str(info.value)
+    assert chunk_set in message
+    assert "hash-768" in message
+    assert "gemini-embedding-001-768" in message
+    assert "Re-run ingest" in message
+
+
+def test_search_refuses_a_chunk_set_with_mixed_embedders(owner_url):
+    name = f"test_{secrets.token_hex(4)}"
+    try:
+        ingest_corpus(name, 600, 60, HashEmbedder(), owner_url)
+        with db.connect(owner_url) as conn:
+            conn.execute(
+                "UPDATE chunks SET embedder = 'other-768' WHERE id = "
+                "(SELECT min(id) FROM chunks WHERE chunk_set = %s)",
+                (name,),
+            )
+            conn.commit()
+        with pytest.raises(EmbedderMismatchError) as info:
+            search(CORS_QUESTION, name, 3, HashEmbedder())
+        message = str(info.value)
+        assert "more than one embedder" in message
+        assert "hash-768" in message
+        assert "other-768" in message
+    finally:
+        with db.connect(owner_url) as conn:
+            conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (name,))
+            conn.commit()
 
 
 def test_unknown_chunk_set_returns_empty(owner_url):

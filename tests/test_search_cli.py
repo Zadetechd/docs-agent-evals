@@ -83,6 +83,22 @@ def test_format_error_validation_error_prints_class_name_only():
     assert out == "Error: ValidationError"
 
 
+def test_cli_embedder_mismatch_prints_full_message_on_one_line(monkeypatch, capsys):
+    message = (
+        "Chunk set w600 was built with hash-768 but the current embedder is "
+        "gemini-embedding-001-768. Re-run ingest."
+    )
+
+    def boom(*args, **kwargs):
+        raise retrieval.EmbedderMismatchError(message)
+
+    monkeypatch.setattr(search_cli, "search", boom)
+    assert search_cli.main(["q"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"Error: {message}\n"
+    assert captured.out == ""
+
+
 def test_cli_database_error_prints_class_name_only(monkeypatch, capsys):
     def boom(*args, **kwargs):
         raise psycopg.OperationalError('connection to server at "10.1.2.3" failed, user "bob"')

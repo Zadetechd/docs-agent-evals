@@ -32,6 +32,16 @@ LIMIT %s
 """
 
 
+EMBEDDERS_SQL = "SELECT DISTINCT embedder FROM chunks WHERE chunk_set = %s ORDER BY embedder"
+
+
+class EmbedderMismatchError(ValueError):
+    """The stored vectors and the current embedder do not match.
+
+    The message holds only the chunk set name and embedder ids, so it is safe to print.
+    """
+
+
 class SearchRequest(BaseModel):
     """Checks the inputs before any embedding call or database call happens."""
 
@@ -77,6 +87,21 @@ def search(
     reader_url = str(get_settings().reader_database_url)
     with connect(reader_url) as conn:
         register_vector(conn)
+        # Vectors from two different embedders are not comparable, so check first, on the
+        # same connection as the search. If the check fails we raise and never search.
+        stored = [r[0] for r in conn.execute(EMBEDDERS_SQL, (request.chunk_set,)).fetchall()]
+        if not stored:
+            return []
+        if len(stored) > 1:
+            raise EmbedderMismatchError(
+                f"Chunk set {request.chunk_set} contains chunks from more than one embedder "
+                f"({', '.join(stored)}). Re-run ingest."
+            )
+        if stored[0] != embedder.embedder_id:
+            raise EmbedderMismatchError(
+                f"Chunk set {request.chunk_set} was built with {stored[0]} but the current "
+                f"embedder is {embedder.embedder_id}. Re-run ingest."
+            )
         rows = conn.execute(
             SEARCH_SQL, (query_vector, request.chunk_set, query_vector, request.top_k)
         ).fetchall()

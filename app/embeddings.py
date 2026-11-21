@@ -29,6 +29,11 @@ class Embedder(Protocol):
     name: str
     model: str
 
+    @property
+    def embedder_id(self) -> str:
+        """Stored with every chunk, so search can refuse vectors from another embedder."""
+        ...
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
 
     def embed_query(self, text: str) -> list[float]: ...
@@ -64,6 +69,10 @@ class HashEmbedder:
 
     def __init__(self, model: str = "hash-768") -> None:
         self.model = model
+
+    @property
+    def embedder_id(self) -> str:
+        return f"hash-{EMBEDDING_DIM}"
 
     def _embed(self, text: str) -> list[float]:
         vec = [0.0] * EMBEDDING_DIM
@@ -110,6 +119,10 @@ class GeminiEmbedder:
             key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
             client = genai.Client(api_key=key)
         self._client = client
+
+    @property
+    def embedder_id(self) -> str:
+        return f"{self.model}-{EMBEDDING_DIM}"
 
     def _embed_batch(self, batch: list[str], task_type: str) -> list[list[float]]:
         config = {"task_type": task_type, "output_dimensionality": EMBEDDING_DIM}

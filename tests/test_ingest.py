@@ -170,6 +170,18 @@ def test_real_corpus_discovery_finds_pages_with_valid_slugs():
     assert all(re.fullmatch(r"[a-z0-9_-]{1,120}", f.slug) for f in files)
 
 
+def test_ingest_rejects_overlong_embedder_id_before_touching_database(monkeypatch):
+    def no_connect(*args, **kwargs):
+        raise AssertionError("database must not be opened")
+
+    class LongId(HashEmbedder):
+        embedder_id = "x" * 101
+
+    monkeypatch.setattr(ingest, "connect", no_connect)
+    with pytest.raises(IngestError, match="Embedder id"):
+        ingest.ingest_corpus("t", 600, 60, LongId(), "postgresql://x/y")
+
+
 def test_ingest_never_uses_the_reader_connection():
     source = (APP_DIR / "ingest.py").read_text(encoding="utf-8").lower()
     assert "reader_database_url" not in source
@@ -252,6 +264,7 @@ class _FailOnSecondDocEmbedder:
 
     name = "fail-on-second"
     model = "fail-on-second"
+    embedder_id = "fail-on-second-768"
 
     def __init__(self):
         self._inner = HashEmbedder()
@@ -305,6 +318,12 @@ def test_failure_on_second_document_keeps_first_document(tmp_path):
             )
         assert counts.get(slug_one, 0) >= 1
         assert counts.get(slug_two, 0) == 0
+        # Every stored chunk records which embedder made its vector.
+        with db.connect(owner_url) as conn:
+            ids = conn.execute(
+                "SELECT DISTINCT embedder FROM chunks WHERE chunk_set = %s", (chunk_set,)
+            ).fetchall()
+        assert ids == [("fail-on-second-768",)]
     finally:
         with db.connect(owner_url) as conn:
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (chunk_set,))

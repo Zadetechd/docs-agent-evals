@@ -195,8 +195,10 @@ RETURNING id
 DELETE_CHUNKS_SQL = "DELETE FROM chunks WHERE document_id = %s AND chunk_set = %s"
 
 INSERT_CHUNK_SQL = """
-INSERT INTO chunks (document_id, chunk_set, chunk_index, heading, content, word_count, embedding)
-VALUES (%s, %s, %s, %s, %s, %s, %s)
+INSERT INTO chunks (
+    document_id, chunk_set, chunk_index, heading, content, word_count, embedding, embedder
+)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -215,6 +217,11 @@ def ingest_corpus(
     files = discover_files(root)
     if not files:
         raise IngestError("No markdown files found under corpus/.")
+
+    # Same length rule as the CHECK on chunks.embedder in schema.sql.
+    embedder_id = embedder.embedder_id
+    if not 1 <= len(embedder_id) <= 100:
+        raise IngestError("Embedder id must be 1 to 100 characters.")
 
     total_chunks = 0
     total_words = 0
@@ -257,6 +264,7 @@ def ingest_corpus(
                                 c.content,
                                 c.word_count,
                                 Vector(vec),
+                                embedder_id,
                             )
                             for c, vec in zip(doc.chunks, vectors, strict=True)
                         ],

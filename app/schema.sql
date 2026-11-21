@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS chunks (
     UNIQUE (document_id, chunk_set, chunk_index)
 );
 
+-- Which embedder made the vector (for example "gemini-embedding-001-768"). Vectors from
+-- different embedders cannot be compared, so search refuses to mix them.
+-- Added with ALTER so it also works on a database that already has rows: old rows get
+-- 'unknown', which search treats as a mismatch, so they must be re-ingested.
+-- If the column already exists, the whole statement (including the CHECK) is skipped.
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedder TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (char_length(embedder) BETWEEN 1 AND 100);
+
 -- Fast "find the most similar chunks" index (cosine distance).
 CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
     ON chunks USING hnsw (embedding vector_cosine_ops);

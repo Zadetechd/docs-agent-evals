@@ -91,6 +91,18 @@ def test_get_embedder_unknown_provider_raises():
         get_embedder(SimpleNamespace(embedding_provider="nope"))
 
 
+def test_hash_embedder_id():
+    assert HashEmbedder().embedder_id == "hash-768"
+
+
+def test_gemini_embedder_id_uses_model_and_dimension():
+    assert make_gemini(FakeClient()).embedder_id == "gemini-embedding-001-768"
+
+
+def test_embedder_ids_differ_between_providers():
+    assert HashEmbedder().embedder_id != make_gemini(FakeClient()).embedder_id
+
+
 def test_embed_documents_empty_list():
     assert HashEmbedder().embed_documents([]) == []
 
