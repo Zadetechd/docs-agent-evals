@@ -1,0 +1,16 @@
+# Commands the reviewer may run, one exact command per line, plus read-only git.
+# Nothing here deletes files, pushes to git, or reads .env directly.
+.venv/Scripts/python.exe -m pytest -q
+python -m pytest -q
+.venv/Scripts/python.exe -m ruff check .
+python -m ruff check .
+ruff check .
+.venv/Scripts/python.exe -m ruff format --check .
+python -m ruff format --check .
+ruff format --check .
+.venv/Scripts/python.exe -m app.db ping
+python -m app.db ping
+.venv/Scripts/python.exe -m app.ingest --chunk-set w600 --size 600 --overlap 60
+python -m app.ingest --chunk-set w600 --size 600 --overlap 60
+.venv/Scripts/python.exe -m app.search "how do I enable CORS" --chunk-set w600
+python -m app.search "how do I enable CORS" --chunk-set w600
