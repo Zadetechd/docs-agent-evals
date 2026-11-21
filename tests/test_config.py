@@ -48,3 +48,13 @@ def test_overlap_must_be_smaller_than_chunk():
 def test_unknown_provider_is_rejected():
     with pytest.raises(ValidationError):
         make_settings(llm_provider="openai")
+
+
+def test_chunk_set_default():
+    assert make_settings().chunk_set == "w600"
+
+
+@pytest.mark.parametrize("bad", ["", "W600", "a b", "a;b", "x" * 41, "../etc"])
+def test_bad_chunk_set_is_rejected(bad):
+    with pytest.raises(ValidationError, match="chunk_set"):
+        make_settings(chunk_set=bad)
