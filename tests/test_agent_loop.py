@@ -93,6 +93,19 @@ def run(provider, **settings_overrides):
     return run_agent("How do I enable CORS?", make_settings(**settings_overrides), provider)
 
 
+def test_huge_tool_args_are_cut_in_the_record(stub_tools):
+    big = "x" * 5000
+    args = {"expression": big, "nested": {"a": [big, 7]}}
+    provider = FakeProvider([tool("calculate", args), text(final_json(refused=True))])
+    result = run(provider)
+    recorded = result.tool_calls[0].args
+    assert len(recorded["expression"]) <= 310
+    assert recorded["expression"].endswith("...[cut]")
+    assert len(recorded["nested"]["a"][0]) <= 310
+    assert recorded["nested"]["a"][1] == 7
+    assert len(json.dumps(recorded)) < 1000
+
+
 # 1 and 2: step limit
 
 

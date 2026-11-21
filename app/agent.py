@@ -86,6 +86,29 @@ def _strip_fence(text: str) -> str:
     return stripped
 
 
+# Longest string kept inside a recorded tool argument, and how deep we look for strings.
+MAX_ARG_STRING_CHARS = 300
+MAX_ARG_DEPTH = 5
+CUT_MARKER = "...[cut]"
+
+
+def _shorten_args(value: Any, depth: int = 0) -> Any:
+    """Copy tool arguments, cutting every long string. The model writes these, so they
+    could be huge, and they go into the API response and the run log."""
+    if isinstance(value, str):
+        if len(value) > MAX_ARG_STRING_CHARS:
+            return value[:MAX_ARG_STRING_CHARS] + CUT_MARKER
+        return value
+    if isinstance(value, dict | list):
+        if depth >= MAX_ARG_DEPTH:
+            # Too deep to inspect: keep only a short text form.
+            return str(value)[:MAX_ARG_STRING_CHARS] + CUT_MARKER
+        if isinstance(value, dict):
+            return {k: _shorten_args(v, depth + 1) for k, v in value.items()}
+        return [_shorten_args(v, depth + 1) for v in value]
+    return value
+
+
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -216,7 +239,7 @@ def run_agent_with_trace(
                     tool_calls.append(
                         ToolCallRecord(
                             name=call.name,
-                            args=call.args,
+                            args=_shorten_args(call.args),
                             ok=False,
                             error=str(exc)[:500],
                             duration_ms=(time.perf_counter() - t0) * 1000,
@@ -226,7 +249,7 @@ def run_agent_with_trace(
                 tool_calls.append(
                     ToolCallRecord(
                         name=call.name,
-                        args=call.args,
+                        args=_shorten_args(call.args),
                         ok=outcome.ok,
                         error=outcome.error,
                         duration_ms=(time.perf_counter() - t0) * 1000,
