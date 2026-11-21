@@ -8,7 +8,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | # | Milestone | Status |
 |---|-----------|--------|
 | 0 | Foundation | [x] |
-| 1 | Ingest and retrieval | [ ] |
+| 1 | Ingest and retrieval | [x] |
 | 2 | The agent | [ ] |
 | 3 | The eval question set | [ ] |
 | 4 | The eval harness and reports | [ ] |
@@ -27,7 +27,7 @@ tests for config, API and database permissions, and the frozen docs in `corpus/`
 
 ---
 
-## Milestone 1: Ingest and retrieval [ ]
+## Milestone 1: Ingest and retrieval [x]
 
 **In plain words:** teach the system to read the docs. Clean each page, cut it into pieces
 (chunks), turn each piece into a list of numbers that captures its meaning (an embedding),
@@ -69,11 +69,11 @@ save them, and then, given a question, find the pieces closest in meaning.
   `test_retrieval.py` (marked `db`)
 
 **Done when**
-- [ ] all tests pass with no API key
-- [ ] `test_retrieval.py` ingests the corpus with the hash embedder into a test chunk set and
+- [x] all tests pass with no API key
+- [x] `test_retrieval.py` ingests the corpus with the hash embedder into a test chunk set and
       checks that "How do I enable CORS?" returns `tutorial_cors` in the top 3
-- [ ] running ingest twice gives the same chunk count (no duplicates)
-- [ ] `pyproject.toml` has `google-genai` added
+- [x] running ingest twice gives the same chunk count (no duplicates)
+- [x] `pyproject.toml` has `google-genai` added
 
 ---
 
