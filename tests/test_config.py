@@ -58,3 +58,27 @@ def test_chunk_set_default():
 def test_bad_chunk_set_is_rejected(bad):
     with pytest.raises(ValidationError, match="chunk_set"):
         make_settings(chunk_set=bad)
+
+
+def test_embed_pacing_defaults(settings):
+    assert settings.embed_batch_size == 20
+    assert settings.embed_delay_seconds == 1.0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"embed_batch_size": 0},
+        {"embed_batch_size": 101},
+        {"embed_delay_seconds": -0.1},
+        {"embed_delay_seconds": 60.1},
+    ],
+)
+def test_embed_pacing_out_of_range_is_rejected(overrides):
+    with pytest.raises(ValidationError):
+        make_settings(**overrides)
+
+
+def test_embed_pacing_limits_are_allowed():
+    assert make_settings(embed_batch_size=1, embed_delay_seconds=0).embed_batch_size == 1
+    assert make_settings(embed_batch_size=100, embed_delay_seconds=60).embed_delay_seconds == 60

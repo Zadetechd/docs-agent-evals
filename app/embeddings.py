@@ -8,6 +8,7 @@ Every vector has exactly 768 numbers and length 1, because the database column i
 created with that size and cosine search works best on unit-length vectors.
 """
 
+import contextlib
 import hashlib
 import math
 import re
@@ -18,11 +19,21 @@ from typing import Any, Protocol
 from pydantic import SecretStr
 
 EMBEDDING_DIM = 768
-GEMINI_BATCH_SIZE = 100
-# Seconds to wait before retry 1, 2 and 3 when Google says "too many requests".
-RETRY_WAITS = (2, 4, 8)
+# Gemini accepts at most 100 texts per call. The real default is lower (see Settings),
+# because the free tier limits how many texts per minute you may send.
+MAX_BATCH_SIZE = 100
+DEFAULT_BATCH_SIZE = 20
+DEFAULT_DELAY_SECONDS = 1.0
+MAX_DELAY_SECONDS = 60.0
+# Seconds to wait before retry 1, 2 and 3 when Google says "too many requests" and does not
+# say how long to wait. The free tier limit is per minute, so the waits grow quickly.
+RETRY_WAITS = (5, 15, 45)
+# If Google asks for a wait, we respect it, but never longer than this. A huge or hostile
+# value must not freeze the program.
+MAX_RETRY_AFTER_SECONDS = 120.0
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+_SECONDS_RE = re.compile(r"^(\d+(?:\.\d+)?)s?$")
 # Gemini's status word, like RESOURCE_EXHAUSTED. We only print it if it looks like this.
 _STATUS_WORD_RE = re.compile(r"^[A-Z_]{1,40}$")
 
@@ -128,6 +139,50 @@ def _is_rate_limit(exc: Exception) -> bool:
     return getattr(exc, "code", None) == 429 or getattr(exc, "status_code", None) == 429
 
 
+def _parse_seconds(value: Any) -> float | None:
+    """Read a wait like 34, 34.5, "34" or "34.5s". Anything else gives None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        seconds = float(value)
+    elif isinstance(value, str):
+        match = _SECONDS_RE.match(value.strip())
+        if match is None:
+            return None
+        seconds = float(match.group(1))
+    else:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    """How long Gemini asked us to wait, if it said so. Capped at MAX_RETRY_AFTER_SECONDS.
+
+    Two places may hold it: a Retry-After header, or a RetryInfo entry in the error details
+    (for example "retryDelay": "34s"). Returns None when neither is there or readable.
+    """
+    candidates: list[Any] = []
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is not None:
+        with contextlib.suppress(Exception):
+            candidates.append(headers.get("retry-after"))
+    details = getattr(exc, "details", None)
+    if isinstance(details, dict):
+        inner = details.get("error")
+        if isinstance(inner, dict):
+            details = inner
+        details = details.get("details")
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict) and str(item.get("@type", "")).endswith("RetryInfo"):
+                candidates.append(item.get("retryDelay"))
+    for candidate in candidates:
+        seconds = _parse_seconds(candidate)
+        if seconds is not None:
+            return min(seconds, MAX_RETRY_AFTER_SECONDS)
+    return None
+
+
 class GeminiEmbedder:
     name = "gemini"
 
@@ -137,9 +192,18 @@ class GeminiEmbedder:
         model: str,
         sleep: Callable[[float], None] = time.sleep,
         client: Any = None,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        delay_seconds: float = DEFAULT_DELAY_SECONDS,
     ) -> None:
+        if not 1 <= batch_size <= MAX_BATCH_SIZE:
+            raise ValueError(f"batch_size must be 1 to {MAX_BATCH_SIZE}.")
+        if not 0 <= delay_seconds <= MAX_DELAY_SECONDS:
+            raise ValueError(f"delay_seconds must be 0 to {MAX_DELAY_SECONDS:g}.")
         self.model = model
         self._sleep = sleep
+        self._batch_size = batch_size
+        self._delay_seconds = delay_seconds
+        self._batches_sent = 0
         if client is None:
             # Imported here so tests and hash-only runs do not need the SDK.
             from google import genai
@@ -187,7 +251,8 @@ class GeminiEmbedder:
                             f"Gemini rate limit (HTTP 429): gave up after {retries} retries. "
                             "Try again later or lower EMBED_BATCH_SIZE."
                         ) from None
-                    self._sleep(RETRY_WAITS[retries])
+                    asked = _retry_after_seconds(exc)
+                    self._sleep(asked if asked is not None else RETRY_WAITS[retries])
                     retries += 1
                     continue
                 code = _http_code(exc)
@@ -195,17 +260,20 @@ class GeminiEmbedder:
                     raise  # not a Gemini API error: let the caller decide (class name only)
                 raise EmbeddingError(_describe_api_error(exc, code)) from None
 
-    def _embed_all(self, texts: list[str], task_type: str) -> list[list[float]]:
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
-        for i in range(0, len(texts), GEMINI_BATCH_SIZE):
-            out.extend(self._embed_batch(texts[i : i + GEMINI_BATCH_SIZE], task_type))
+        for i in range(0, len(texts), self._batch_size):
+            # Pause between batches, also across calls (ingest sends one call per page),
+            # so we stay under the free tier limit. Never before the very first batch.
+            if self._batches_sent > 0 and self._delay_seconds > 0:
+                self._sleep(self._delay_seconds)
+            out.extend(self._embed_batch(texts[i : i + self._batch_size], "RETRIEVAL_DOCUMENT"))
+            self._batches_sent += 1
         return out
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self._embed_all(texts, "RETRIEVAL_DOCUMENT")
-
     def embed_query(self, text: str) -> list[float]:
-        return self._embed_all([text], "RETRIEVAL_QUERY")[0]
+        # One text, one call: no batching and no pause needed.
+        return self._embed_batch([text], "RETRIEVAL_QUERY")[0]
 
 
 def get_embedder(settings: Any) -> Embedder:
@@ -216,5 +284,7 @@ def get_embedder(settings: Any) -> Embedder:
         return GeminiEmbedder(
             api_key=settings.gemini_api_key.get_secret_value(),
             model=settings.embedding_model,
+            batch_size=settings.embed_batch_size,
+            delay_seconds=settings.embed_delay_seconds,
         )
     raise ValueError(f"Unknown embedding provider: {provider!r}")

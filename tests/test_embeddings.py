@@ -144,16 +144,24 @@ class FakeClient:
         return SimpleNamespace(embeddings=emb)
 
 
-def make_gemini(client, sleeps=None, key="SECRET-KEY-123"):
+def make_gemini(client, sleeps=None, key="SECRET-KEY-123", batch_size=100, delay_seconds=0.0):
+    """Defaults: biggest batches and no pause, so tests that are not about pacing stay simple."""
     sleeps = sleeps if sleeps is not None else []
-    return GeminiEmbedder(key, "gemini-embedding-001", sleep=sleeps.append, client=client)
+    return GeminiEmbedder(
+        key,
+        "gemini-embedding-001",
+        sleep=sleeps.append,
+        client=client,
+        batch_size=batch_size,
+        delay_seconds=delay_seconds,
+    )
 
 
 def test_gemini_retries_429_with_waits():
     sleeps = []
     client = FakeClient([rate_limit_error(), rate_limit_error(), None])
     vec = make_gemini(client, sleeps).embed_query("hi")
-    assert sleeps == [2, 4]
+    assert sleeps == [5, 15]
     assert len(client.calls) == 3
     assert len(vec) == 768
 
@@ -163,7 +171,7 @@ def test_gemini_gives_up_after_three_retries():
     client = FakeClient([rate_limit_error()] * 4)
     with pytest.raises(EmbeddingError) as info:
         make_gemini(client, sleeps).embed_query("hi")
-    assert sleeps == [2, 4, 8]
+    assert sleeps == [5, 15, 45]
     assert len(client.calls) == 4
     assert str(info.value) == (
         "Gemini rate limit (HTTP 429): gave up after 3 retries. "
@@ -264,3 +272,102 @@ def test_gemini_key_not_in_error_message():
     with pytest.raises(EmbeddingError) as info:
         make_gemini(FakeClient(dim=5), key=key).embed_query("hi")
     assert key not in str(info.value)
+
+
+def rate_limit_error_with_delay(delay):
+    return genai_errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "message": "slow down",
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.Help", "links": []},
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+                ],
+            }
+        },
+    )
+
+
+def test_429_respects_retry_delay_from_gemini():
+    sleeps = []
+    client = FakeClient([rate_limit_error_with_delay("34s"), rate_limit_error_with_delay("2.5s")])
+    make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == [34.0, 2.5]
+
+
+def test_429_retry_delay_is_capped():
+    sleeps = []
+    client = FakeClient([rate_limit_error_with_delay("99999s")])
+    make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == [120.0]
+
+
+@pytest.mark.parametrize("bad", ["soon", "-5s", "nans", "", None, 12.5e400, [1], {"a": 1}])
+def test_429_unreadable_retry_delay_falls_back_to_default_waits(bad):
+    sleeps = []
+    client = FakeClient([rate_limit_error_with_delay(bad)])
+    make_gemini(client, sleeps).embed_query("hi")
+    assert sleeps == [5]
+
+
+def test_429_retry_after_header_is_respected():
+    err = rate_limit_error()
+    err.response = SimpleNamespace(headers={"retry-after": "7"})
+    sleeps = []
+    make_gemini(FakeClient([err]), sleeps).embed_query("hi")
+    assert sleeps == [7.0]
+
+
+def test_batch_size_is_used_and_pause_goes_between_batches_only():
+    sleeps = []
+    client = FakeClient()
+    out = make_gemini(client, sleeps, batch_size=20, delay_seconds=1.5).embed_documents(
+        [f"t{i}" for i in range(45)]
+    )
+    assert [len(c["contents"]) for c in client.calls] == [20, 20, 5]
+    assert len(out) == 45
+    # Two pauses for three batches: none before the first.
+    assert sleeps == [1.5, 1.5]
+
+
+def test_pause_also_applies_between_separate_calls():
+    # Ingest sends one call per page, so the pause must carry over from call to call.
+    sleeps = []
+    g = make_gemini(FakeClient(), sleeps, batch_size=20, delay_seconds=1.0)
+    g.embed_documents(["a"])
+    assert sleeps == []
+    g.embed_documents(["b"])
+    assert sleeps == [1.0]
+
+
+def test_zero_delay_never_sleeps_and_queries_are_never_paused():
+    sleeps = []
+    g = make_gemini(FakeClient(), sleeps, batch_size=1, delay_seconds=0)
+    g.embed_documents(["a", "b", "c"])
+    assert sleeps == []
+    g2 = make_gemini(FakeClient(), sleeps, delay_seconds=5.0)
+    g2.embed_documents(["a"])
+    g2.embed_query("q")
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(("batch", "delay"), [(0, 1.0), (101, 1.0), (20, -1.0), (20, 61.0)])
+def test_gemini_rejects_out_of_range_pacing(batch, delay):
+    with pytest.raises(ValueError):
+        make_gemini(FakeClient(), batch_size=batch, delay_seconds=delay)
+
+
+def test_get_embedder_passes_pacing_settings_to_gemini():
+    e = get_embedder(
+        make_settings(
+            embedding_provider="gemini",
+            gemini_api_key="k",
+            embed_batch_size=7,
+            embed_delay_seconds=2.5,
+        )
+    )
+    assert e._batch_size == 7
+    assert e._delay_seconds == 2.5

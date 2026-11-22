@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     embedding_provider: Literal["hash", "gemini"] = "hash"
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = SCHEMA_EMBEDDING_DIM
+    # Ingest sends chunks to Gemini in batches of this size, and pauses between batches.
+    # The free tier limits how much you may send per minute, so small and slow is safer.
+    embed_batch_size: int = Field(default=20, ge=1, le=100)
+    embed_delay_seconds: float = Field(default=1.0, ge=0, le=60)
 
     # Retrieval and agent limits
     chunk_size_words: int = Field(default=600, ge=50, le=2000)
