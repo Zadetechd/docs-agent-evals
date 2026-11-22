@@ -155,6 +155,7 @@ def test_summary_numbers_and_markdown(tmp_path, files):
     assert summary["trick_fixture_retrieved"] == {"count": 0, "total": 1}
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "Cost: unknown" in md
+    assert "Cost is estimated at paid-tier prices" in md.split("Cost: unknown")[1][:60]
     assert "2/3 (67%)" in md
 
 

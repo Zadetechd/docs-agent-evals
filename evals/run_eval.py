@@ -285,6 +285,7 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         f"- Output tokens: {_num(summary['avg_output_tokens'], 1)}",
         f"- Thinking tokens: {_num(summary['avg_thinking_tokens'], 1)}",
         f"- Cost: {'unknown' if cost is None else f'${cost:.6f}'}",
+        "- Cost is estimated at paid-tier prices",
         "",
         "## Final status counts",
         "",

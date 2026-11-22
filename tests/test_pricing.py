@@ -19,12 +19,25 @@ def test_unknown_model_gives_none():
     assert estimate_cost("no-such-model", 1000, 500) is None
 
 
-def test_shipped_prices_are_all_none():
-    # This guards against invented numbers. Edit this test when the human
-    # fills in real prices from the official pricing pages.
+def test_only_the_checked_price_is_filled_in():
+    # Guards against invented numbers: only prices a human checked may be set.
+    # Edit this test when you fill in another price from an official pricing page.
     assert PRICES
     for model, price in PRICES.items():
-        assert price is None, model
+        if model == "gemini-3.5-flash-lite":
+            assert price is not None
+        else:
+            assert price is None, model
+
+
+def test_gemini_flash_lite_price_and_source():
+    price = PRICES["gemini-3.5-flash-lite"]
+    assert price.input_per_million == 0.30
+    assert price.output_per_million == 2.50
+    assert price.source_url == "https://ai.google.dev/gemini-api/docs/pricing"
+    assert price.date_checked == "2026-11-22"
+    # 1M input + 1M output tokens at paid-tier prices.
+    assert estimate_cost("gemini-3.5-flash-lite", 1_000_000, 1_000_000) == pytest.approx(2.80)
 
 
 def test_priced_model_gives_exact_arithmetic(monkeypatch):

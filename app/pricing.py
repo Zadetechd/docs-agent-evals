@@ -24,9 +24,17 @@ class ModelPrice:
 # source_url and date_checked. NEVER guess or copy a price from memory. Leave
 # the entry as None until you have checked it: None means "price unknown", and
 # the reports will then show no cost instead of a wrong one.
+#
+# The Gemini price below is the PAID tier (standard). Free-tier runs are not billed, so
+# est_cost_usd means "estimated cost at paid-tier prices", not money actually spent.
 PRICES: dict[str, ModelPrice | None] = {
     "gemini-2.5-flash": None,
-    "gemini-3.5-flash-lite": None,
+    "gemini-3.5-flash-lite": ModelPrice(
+        input_per_million=0.30,
+        output_per_million=2.50,
+        source_url="https://ai.google.dev/gemini-api/docs/pricing",
+        date_checked="2026-11-22",
+    ),
     "claude-haiku-5-5": None,
 }
 
