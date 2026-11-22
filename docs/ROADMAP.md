@@ -9,7 +9,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 |---|-----------|--------|
 | 0 | Foundation | [x] |
 | 1 | Ingest and retrieval | [x] |
-| 2 | The agent | [ ] |
+| 2 | The agent | [~] |
 | 3 | The eval question set | [ ] |
 | 4 | The eval harness and reports | [ ] |
 | 5 | LLM judge and agreement check | [ ] |
@@ -77,7 +77,7 @@ save them, and then, given a question, find the pieces closest in meaning.
 
 ---
 
-## Milestone 2: The agent [ ]
+## Milestone 2: The agent [~]
 
 **In plain words:** the part that thinks. It gets a question, decides which tool to use,
 looks things up, and gives a checked answer with sources. It stops after a fixed number of
@@ -127,10 +127,10 @@ steps so it can never loop forever, and everything it does is written to a log.
 - Tests: `test_tools.py`, `test_calculator.py`, `test_agent_loop.py`, `test_api.py` additions
 
 **Done when**
-- [ ] tests prove: step limit stops the loop, invalid output is retried and recovers,
+- [x] tests prove: step limit stops the loop, invalid output is retried and recovers,
       3 invalid outputs give a clean failure, unknown tool is rejected, a citation to an
       unseen chunk is rejected, the calculator refuses `__import__('os')` and `9**9**9`
-- [ ] `POST /ask` works end to end with the mock provider and hash embedder
+- [x] `POST /ask` works end to end with the mock provider and hash embedder
 - [ ] one manual run with `LLM_PROVIDER=gemini` works on your machine (you do this)
 
 ---
