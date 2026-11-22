@@ -402,3 +402,223 @@ def test_clean_error_text():
     assert clean_error_text(123) == ""
     assert clean_error_text("x" * 50, limit=10) == "xxxxxxx..."
     assert clean_error_text("my-secret-key here", secrets=("my-secret-key",)) == "[redacted] here"
+
+
+# ---------- Gemini multi-turn tool calling (thought signatures) ----------
+
+SIGNATURE = b"opaque-thought-signature-0123456789"
+
+
+class SequenceGeminiClient:
+    """Returns one prepared response per call, in order, and records every request."""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.models = self
+        self.calls: list[dict] = []
+
+    def generate_content(self, **kwargs):
+        # Keep a shallow copy of the list: the provider builds a new one per call anyway.
+        self.calls.append({**kwargs, "contents": list(kwargs["contents"])})
+        return self._responses[len(self.calls) - 1]
+
+
+def signed_call_part(name="search_docs", args=None, call_id="gemini-call-1", signature=SIGNATURE):
+    return gtypes.Part(
+        function_call=gtypes.FunctionCall(id=call_id, name=name, args=args or {"query": "CORS"}),
+        thought_signature=signature,
+    )
+
+
+def test_second_request_sends_the_original_model_content_with_its_signature():
+    call_response = gemini_response([signed_call_part()], prompt=563, candidates=17)
+    answer_response = gemini_response([gtypes.Part(text="done")])
+    client = SequenceGeminiClient([call_response, answer_response])
+    provider = GeminiProvider(FAKE_KEY, "m", client=client)
+    question = user_message("How do I enable CORS?")
+
+    first = provider.next_step("sys", [question], TOOLS)
+    original = call_response.candidates[0].content
+    # The reply keeps the SDK's own Content object, not a copy built from our fields.
+    assert first.raw is original
+    assert first.tool_call == ToolCall(name="search_docs", args={"query": "CORS"})
+    assert (first.input_tokens, first.output_tokens) == (563, 17)
+
+    history = [
+        question,
+        assistant_tool_call("call_1", first.tool_call, first.raw),
+        tool_message("call_1", "search_docs", "THE TOOL RESULT TEXT"),
+    ]
+    second = provider.next_step("sys", history, TOOLS)
+    assert second.text == "done"
+
+    contents = client.calls[1]["contents"]
+    assert len(contents) == 3
+    # The very same object, so the signature cannot have been lost or changed.
+    assert contents[1] is original
+    assert contents[1].role == "model"
+    sent_part = contents[1].parts[0]
+    assert sent_part.thought_signature == SIGNATURE
+    assert sent_part.function_call.name == "search_docs"
+    assert sent_part.function_call.args == {"query": "CORS"}
+    assert sent_part.function_call.id == "gemini-call-1"
+
+
+def test_tool_result_is_a_function_response_part_in_a_user_turn():
+    call_response = gemini_response([signed_call_part()])
+    client = SequenceGeminiClient([call_response, gemini_response([gtypes.Part(text="ok")])])
+    provider = GeminiProvider(FAKE_KEY, "m", client=client)
+    question = user_message("q")
+    first = provider.next_step("sys", [question], TOOLS)
+    history = [
+        question,
+        assistant_tool_call("call_1", first.tool_call, first.raw),
+        tool_message("call_1", "search_docs", "THE TOOL RESULT TEXT"),
+    ]
+    provider.next_step("sys", history, TOOLS)
+
+    answer = client.calls[1]["contents"][2]
+    assert isinstance(answer, gtypes.Content)
+    # The SDK itself sends function responses with role "user".
+    assert answer.role == "user"
+    assert len(answer.parts) == 1
+    response = answer.parts[0].function_response
+    assert response.name == "search_docs"
+    assert response.response == {"result": "THE TOOL RESULT TEXT"}
+    # Answers with the id Gemini gave (not our own call_1).
+    assert response.id == "gemini-call-1"
+
+
+def test_several_function_calls_run_the_first_and_answer_the_rest_as_not_run():
+    parts = [
+        signed_call_part("search_docs", {"query": "first"}, "id-a"),
+        # Parallel calls: only the first one carries a signature.
+        gtypes.Part(
+            function_call=gtypes.FunctionCall(
+                id="id-b", name="calculate", args={"expression": "1+1"}
+            )
+        ),
+    ]
+    call_response = gemini_response(parts)
+    client = SequenceGeminiClient([call_response, gemini_response([gtypes.Part(text="ok")])])
+    provider = GeminiProvider(FAKE_KEY, "m", client=client)
+    question = user_message("q")
+
+    first = provider.next_step("sys", [question], TOOLS)
+    # Only the first call is handed to the agent.
+    assert first.tool_call == ToolCall(name="search_docs", args={"query": "first"})
+    history = [
+        question,
+        assistant_tool_call("call_1", first.tool_call, first.raw),
+        tool_message("call_1", "search_docs", "RESULT"),
+    ]
+    provider.next_step("sys", history, TOOLS)
+
+    contents = client.calls[1]["contents"]
+    # The model message is unchanged: both calls and the signature are still there.
+    assert contents[1] is call_response.candidates[0].content
+    assert [p.function_call.name for p in contents[1].parts] == ["search_docs", "calculate"]
+    assert contents[1].parts[0].thought_signature == SIGNATURE
+    # One function response per function call, in the same order.
+    answers = contents[2].parts
+    assert [a.function_response.name for a in answers] == ["search_docs", "calculate"]
+    assert [a.function_response.id for a in answers] == ["id-a", "id-b"]
+    assert answers[0].function_response.response == {"result": "RESULT"}
+    assert list(answers[1].function_response.response) == ["error"]
+    assert "Not run" in answers[1].function_response.response["error"]
+
+
+def test_text_reply_is_kept_as_is_for_a_retry():
+    text_part = gtypes.Part(text='{"bad": true}', thought_signature=SIGNATURE)
+    first_response = gemini_response([text_part])
+    client = SequenceGeminiClient([first_response, gemini_response([gtypes.Part(text="fixed")])])
+    provider = GeminiProvider(FAKE_KEY, "m", client=client)
+    question = user_message("q")
+    first = provider.next_step("sys", [question], TOOLS)
+    assert first.text == '{"bad": true}'
+
+    history = [question, assistant_text(first.text, first.raw), user_message("Fix it.")]
+    provider.next_step("sys", history, TOOLS)
+    contents = client.calls[1]["contents"]
+    assert contents[1] is first_response.candidates[0].content
+    assert contents[1].parts[0].thought_signature == SIGNATURE
+
+
+def test_history_without_the_original_content_still_builds_plain_parts():
+    # For example a history written by another provider or a test. No signature to keep.
+    client = FakeGeminiClient(gemini_response([gtypes.Part(text="ok")]))
+    GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    contents = client.models.calls[0]["contents"]
+    assert contents[1]["role"] == "model"
+    assert contents[1]["parts"][0]["function_call"]["name"] == "search_docs"
+    assert contents[2]["parts"][0]["function_response"]["response"] == {
+        "result": '<document id="7" slug="tutorial_cors">x</document>'
+    }
+
+
+def test_raw_is_never_dumped_or_printed():
+    response = gemini_response([signed_call_part()])
+    reply = GeminiProvider(FAKE_KEY, "m", client=FakeGeminiClient(response)).next_step(
+        "s", MESSAGES, TOOLS
+    )
+    assert reply.raw is not None
+    assert "raw" not in reply.model_dump()
+    assert "raw" not in reply.model_dump_json()
+    assert "opaque-thought-signature" not in repr(reply)
+
+
+def test_other_providers_ignore_provider_data():
+    # Claude must not choke on a history that carries a Gemini message.
+    from app.providers.claude import ClaudeProvider
+
+    provider = ClaudeProvider.__new__(ClaudeProvider)
+    messages = [
+        user_message("q"),
+        assistant_tool_call("call_1", ToolCall(name="search_docs", args={}), object()),
+        tool_message("call_1", "search_docs", "r"),
+    ]
+    out = provider._messages(messages)
+    assert out[1]["content"][0]["type"] == "tool_use"
+    assert "provider_data" not in str(out)
+
+
+def test_full_agent_loop_with_signed_function_call(monkeypatch):
+    # The real agent loop and the real GeminiProvider, with a fake client and a stub tool.
+    from app import agent as agent_module
+    from app.agent import run_agent
+    from app.tools import ToolOutcome
+
+    chunk = {
+        "chunk_id": 1,
+        "doc_slug": "tutorial_cors",
+        "heading": "CORS",
+        "content": "text",
+        "score": 0.5,
+    }
+
+    def fake_run_tool(name, raw_args, ctx):
+        ctx.seen_chunks[1] = "tutorial_cors"
+        return ToolOutcome(ok=True, text="raw", chunks=[chunk])
+
+    monkeypatch.setattr(agent_module, "run_tool", fake_run_tool)
+    final = FinalAnswer(
+        answer="Use CORSMiddleware.",
+        citations=[{"doc_slug": "tutorial_cors", "chunk_id": 1}],
+        refused=False,
+        confidence="high",
+    )
+    call_response = gemini_response([signed_call_part()], prompt=563, candidates=17)
+    client = SequenceGeminiClient(
+        [call_response, gemini_response([gtypes.Part(text=final.model_dump_json())])]
+    )
+    provider = GeminiProvider(FAKE_KEY, "gemini-test", client=client)
+
+    result = run_agent("How do I enable CORS?", make_settings(), provider)
+
+    assert result.status == "answered"
+    assert result.error is None
+    assert result.steps == 2
+    assert len(client.calls) == 2
+    sent = client.calls[1]["contents"][1]
+    assert sent is call_response.candidates[0].content
+    assert sent.parts[0].thought_signature == SIGNATURE

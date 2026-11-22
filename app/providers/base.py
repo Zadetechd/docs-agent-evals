@@ -70,13 +70,18 @@ class UserMessage(TypedDict):
 
 
 class AssistantMessage(TypedDict, total=False):
-    """Either text (a final answer or a note) or a tool call with its id, never both."""
+    """Either text (a final answer or a note) or a tool call with its id, never both.
+
+    provider_data is the model's own message exactly as its SDK returned it (see
+    ProviderReply.raw). Only the provider that made it may read it. Others ignore it.
+    """
 
     role: Literal["assistant"]
     text: str
     tool_call_id: str
     tool_name: str
     tool_args: dict[str, Any]
+    provider_data: Any
 
 
 class ToolMessage(TypedDict):
@@ -95,17 +100,25 @@ def user_message(text: str) -> UserMessage:
     return {"role": "user", "text": text}
 
 
-def assistant_text(text: str) -> AssistantMessage:
-    return {"role": "assistant", "text": text}
+def assistant_text(text: str, provider_data: Any = None) -> AssistantMessage:
+    message: AssistantMessage = {"role": "assistant", "text": text}
+    if provider_data is not None:
+        message["provider_data"] = provider_data
+    return message
 
 
-def assistant_tool_call(call_id: str, call: ToolCall) -> AssistantMessage:
-    return {
+def assistant_tool_call(
+    call_id: str, call: ToolCall, provider_data: Any = None
+) -> AssistantMessage:
+    message: AssistantMessage = {
         "role": "assistant",
         "tool_call_id": call_id,
         "tool_name": call.name,
         "tool_args": call.args,
     }
+    if provider_data is not None:
+        message["provider_data"] = provider_data
+    return message
 
 
 def tool_message(call_id: str, tool_name: str, text: str) -> ToolMessage:
@@ -121,6 +134,11 @@ class ProviderReply(BaseModel):
     text: str | None = None
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
+    # The model's whole message exactly as its SDK returned it, or None. The agent loop
+    # stores it in the history and hands it back untouched. Gemini 3 needs this: its
+    # function calls carry a signature that must be sent back unchanged, and rebuilding
+    # the message from our neutral fields would lose it. Never shown, logged or dumped.
+    raw: Any = Field(default=None, exclude=True, repr=False)
 
     @model_validator(mode="after")
     def _exactly_one(self) -> "ProviderReply":

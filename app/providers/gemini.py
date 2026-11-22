@@ -21,6 +21,16 @@ from app.providers.base import (
 # Gemini's status word, like RESOURCE_EXHAUSTED or INVALID_ARGUMENT.
 _STATUS_WORD = re.compile(r"^[A-Z_]{1,40}$")
 
+# Answer for a function call the agent chose not to run (it runs one call per step).
+_NOT_RUN = "Not run: only one tool call is run per step. Call it again if you still need it."
+
+
+def _is_gemini_content(value: Any) -> bool:
+    """True for a Content object from the SDK (it has a list of parts). Duck typing, so
+    this file does not have to import the SDK just to check."""
+    return value is not None and isinstance(getattr(value, "parts", None), list)
+
+
 # The google-genai HTTP timeout is in MILLISECONDS (see HttpOptions.timeout).
 # Passing 60 would mean 60 ms, so we convert from seconds.
 _MS_PER_SECOND = 1000
@@ -60,12 +70,27 @@ class GeminiProvider:
         ]
         return [{"function_declarations": declarations}]
 
-    def _contents(self, messages: list[Message]) -> list[dict[str, Any]]:
-        contents: list[dict[str, Any]] = []
+    def _contents(self, messages: list[Message]) -> list[Any]:
+        """Turn our neutral history into Gemini contents.
+
+        A model message that came from Gemini is sent back AS IS (the very Content object
+        the SDK returned). It holds the thought signature on its function call, and Gemini 3
+        rejects the next request if that signature is missing or changed. So we never
+        rebuild it from our own fields when the original is available.
+        """
+        contents: list[Any] = []
+        last_model_content: Any = None  # the original model Content just before a tool result
         for m in messages:
             if m["role"] == "user":
+                last_model_content = None
                 contents.append({"role": "user", "parts": [{"text": m["text"]}]})
             elif m["role"] == "assistant":
+                original = m.get("provider_data")
+                if _is_gemini_content(original):
+                    last_model_content = original
+                    contents.append(original)
+                    continue
+                last_model_content = None
                 if "tool_name" in m:
                     part: dict[str, Any] = {
                         "function_call": {
@@ -78,6 +103,11 @@ class GeminiProvider:
                     part = {"text": m.get("text", "")}
                 contents.append({"role": "model", "parts": [part]})
             else:
+                original, last_model_content = last_model_content, None
+                answers = self._function_responses(m, original)
+                if answers is not None:
+                    contents.append(answers)
+                    continue
                 contents.append(
                     {
                         "role": "user",
@@ -93,6 +123,34 @@ class GeminiProvider:
                     }
                 )
         return contents
+
+    def _function_responses(self, m: Message, original: Any) -> Any:
+        """The user turn that answers the function calls of the original model Content.
+
+        Gemini wants ONE function response part for EACH function call part of the model
+        turn, in the same order. The agent runs only the first call, so the first part
+        carries the real result and any extra calls get a short "not run" answer. Returns
+        None when there is no original Content (then the caller builds the plain form).
+        """
+        if original is None:
+            return None
+        from google.genai import types as gtypes
+
+        calls = [
+            p.function_call
+            for p in (original.parts or [])
+            if getattr(p, "function_call", None) is not None and p.function_call.name
+        ]
+        if not calls:
+            return None
+        parts = []
+        for index, call in enumerate(calls):
+            payload = {"result": m["text"]} if index == 0 else {"error": _NOT_RUN}
+            part = gtypes.Part.from_function_response(name=call.name, response=payload)
+            if call.id and part.function_response is not None:
+                part.function_response.id = call.id  # answer with the id Gemini gave
+            parts.append(part)
+        return gtypes.Content(role="user", parts=parts)
 
     def next_step(
         self, system: str, messages: list[Message], tools: list[ToolSpec]
@@ -142,6 +200,11 @@ class GeminiProvider:
         content = getattr(candidates[0], "content", None) if candidates else None
         parts = (getattr(content, "parts", None) or []) if content else []
 
+        # The model message exactly as returned, kept so it can be sent back unchanged.
+        raw = content if _is_gemini_content(content) else None
+
+        # Only the FIRST function call is run. If the model made several, the others are
+        # answered with a "not run" note on the next turn (see _function_responses).
         for part in parts:
             call = getattr(part, "function_call", None)
             if call is not None and getattr(call, "name", None):
@@ -149,6 +212,7 @@ class GeminiProvider:
                     tool_call=ToolCall(name=call.name, args=dict(call.args or {})),
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    raw=raw,
                 )
 
         # Skip "thought" parts: they are the model's private notes, not the answer.
@@ -157,4 +221,6 @@ class GeminiProvider:
         )
         if not text:
             raise ProviderError("Gemini returned an empty reply.")
-        return ProviderReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
+        return ProviderReply(
+            text=text, input_tokens=input_tokens, output_tokens=output_tokens, raw=raw
+        )

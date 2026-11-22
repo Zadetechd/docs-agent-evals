@@ -273,7 +273,7 @@ def run_agent_with_trace(
                             score=c.get("score"),
                         )
                         trace.retrieved_text[c["chunk_id"]] = c["content"]
-                messages.append(assistant_tool_call(call_id, call))
+                messages.append(assistant_tool_call(call_id, call, reply.raw))
                 messages.append(tool_message(call_id, call.name, _tool_text(outcome)))
                 continue
 
@@ -288,7 +288,7 @@ def run_agent_with_trace(
                     error=f"Final answer still invalid after {MAX_RETRIES} retries: {problem}",
                 )
             retries_used += 1
-            messages.append(assistant_text(text))
+            messages.append(assistant_text(text, reply.raw))
             messages.append(user_message(_feedback(problem)))
 
         return finish(
