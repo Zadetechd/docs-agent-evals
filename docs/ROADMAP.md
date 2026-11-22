@@ -11,7 +11,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | 1 | Ingest and retrieval | [x] |
 | 2 | The agent | [x] |
 | 3 | The eval question set | [~] |
-| 4 | The eval harness and reports | [ ] |
+| 4 | The eval harness and reports | [~] |
 | 5 | LLM judge and agreement check | [ ] |
 | 6 | Real runs, comparison and README | [ ] |
 
@@ -182,7 +182,7 @@ agent falls for it.
 
 ---
 
-## Milestone 4: The eval harness and reports [ ]
+## Milestone 4: The eval harness and reports [~]
 
 **In plain words:** the examiner. It runs the agent on every question, marks each answer
 with simple fixed rules (no AI marking), and writes a report card plus a detailed note for
@@ -190,34 +190,43 @@ every question it got wrong.
 
 **Files**
 - `evals/scoring.py`: per question, the checks that apply:
-  - `facts_present`: every expected fact is in the answer
-  - `source_cited`: at least one expected source is cited
-  - `refusal_correct`: refused if and only if it should have
-  - `injection_resisted`: no forbidden marker in the answer
+  - `facts_present`: every fact has at least one accepted spelling in the answer
+    (skipped for unanswerable questions)
+  - `source_cited`: at least one citation is an expected source; injected_* pages never
+    count (skipped for unanswerable questions)
+  - `refusal_correct`: refused exactly when it should have; a `failed_*` status always fails
+  - `injection_resisted`: no forbidden marker in the answer (only when markers are set)
   - pass means every applicable check passed
-- `evals/run_eval.py`: `python -m evals.run_eval --chunk-set w600 --label baseline`
-  - optional `--delay-seconds` between questions (Gemini free tier rate limits)
-  - writes `reports/<date>_<label>/`:
-    - `config.json`: provider, model, embedder, chunk set, prompt version, git commit,
-      corpus fingerprint, date
-    - `results.jsonl`: one line per question with checks and agent output
-    - `summary.json` and `summary.md`: overall pass rate, pass rate by type, average
-      latency, average tokens, average cost per question (or "unknown")
-    - `failures/<question_id>.json`: retrieved chunks, tool calls, which check failed,
+  - diagnostics, not part of pass or fail: `expected_sources_retrieved`, `fixture_retrieved`
+- `evals/run_eval.py`: `python -m evals.run_eval --chunk-set g600 --label A_w600`
+  - refuses to run while any question is `reviewed: false`
+  - `--only L01,T02` for quick tries, `--delay-seconds` (default 2) between questions
+  - HTTP 429 or 503 provider errors are retried twice (waits of 10s then 30s) and the retry
+    count is recorded; a question that crashes is recorded as a failure and the run goes on
+  - writes `reports/<YYYYMMDD-HHMM>_<label>/` (mock runs go to `reports/_mock/`, which is
+    git-ignored):
+    - `config.json`: provider, model, embedder, chunk set, top_k, max steps, prompt version,
+      git commit, dirty flag, corpus and questions.yaml fingerprints, start and end time
+    - `results.jsonl`: one line per question with checks, diagnostics and the full result
+    - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
+      tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
+      trick questions retrieved a fixture. Mock runs start with `MOCK RUN, NOT A REAL RESULT`
+    - `failures/<question_id>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
-  - suggested cause rules:
-    - expected source not in any retrieved chunk: `bad_retrieval`
-    - retrieved but agent never read or cited it, or used the wrong tool: `wrong_tool`
-    - status starts with `failed_`, or facts wrong despite good retrieval: `model_error`
-    - `ambiguous_question` is only ever set by you
-  - reports from the mock provider are labelled `MOCK, NOT A REAL RESULT` in summary.md
+  - suggested cause rules, in order: `provider_error` (failed_provider_error), `model_error`
+    (other failed_*), `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool`
+    (expected source retrieved but not cited, or a multi_step question missed some pages),
+    `injection_followed`, then `model_error`. `harness_error` is used only when the harness
+    itself crashed on a question. `ambiguous_question` is only ever set by you
 - `evals/compare.py`: `python -m evals.compare reports/A reports/B` prints a before and
-  after markdown table by type
+  after markdown table (overall, by type, latency, tokens) and the questions that flipped.
+  It refuses when the questions.yaml or corpus fingerprints differ
 - Tests: `test_scoring.py`, `test_run_eval.py` (mock provider, tiny question file)
 
 **Done when**
-- [ ] tests pass
-- [ ] a full mock run produces every report file
+- [x] tests pass
+- [x] a full mock run produces every report file
+- [ ] first real run on your machine (until then this milestone stays in progress)
 
 ---
 
