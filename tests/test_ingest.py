@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app import db, ingest
 from app.config import get_settings
-from app.embeddings import HashEmbedder
+from app.embeddings import EmbeddingError, HashEmbedder
 from app.ingest import (
     IngestError,
     IngestRequest,
@@ -329,3 +329,24 @@ def test_failure_on_second_document_keeps_first_document(tmp_path):
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (chunk_set,))
             conn.execute("DELETE FROM documents WHERE slug = ANY(%s)", ([slug_one, slug_two],))
             conn.commit()
+
+
+def test_main_embedding_error_prints_full_message(monkeypatch, tmp_path, capsys):
+    _valid_env(monkeypatch, tmp_path)
+    message = (
+        "Gemini rate limit (HTTP 429): gave up after 3 retries. "
+        "Try again later or lower EMBED_BATCH_SIZE."
+    )
+
+    def boom(*args, **kwargs):
+        raise EmbeddingError(message)
+
+    monkeypatch.setattr(ingest, "get_embedder", boom)
+    try:
+        code = ingest.main(["--chunk-set", "t"])
+    finally:
+        get_settings.cache_clear()
+    out = capsys.readouterr()
+    assert code == 1
+    assert out.err == f"Error: {message}\n"
+    assert "Traceback" not in out.err + out.out

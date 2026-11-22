@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app import retrieval
 from app import search as search_cli
+from app.embeddings import EmbeddingError
 from app.retrieval import RetrievedChunk, search
 
 
@@ -107,3 +108,19 @@ def test_cli_database_error_prints_class_name_only(monkeypatch, capsys):
     assert search_cli.main(["q"]) == 1
     err = capsys.readouterr().err
     assert err == "Error: OperationalError\n"
+
+
+def test_cli_embedding_error_prints_full_message(monkeypatch, capsys):
+    message = (
+        "Gemini rate limit (HTTP 429): gave up after 3 retries. "
+        "Try again later or lower EMBED_BATCH_SIZE."
+    )
+
+    def boom(*args, **kwargs):
+        raise EmbeddingError(message)
+
+    monkeypatch.setattr(search_cli, "search", boom)
+    assert search_cli.main(["q"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"Error: {message}\n"
+    assert captured.out == ""

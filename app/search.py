@@ -12,6 +12,7 @@ import psycopg
 from pydantic import ValidationError
 
 from app.config import get_settings
+from app.embeddings import EmbeddingError
 from app.retrieval import EmbedderMismatchError, RetrievedChunk, search
 
 PREVIEW_CHARS = 150
@@ -49,8 +50,9 @@ def format_error(exc: Exception) -> str:
     if isinstance(exc, psycopg.Error | ValidationError):
         return f"Error: {type(exc).__name__}"
     lines = str(exc).strip().splitlines()
-    if isinstance(exc, EmbedderMismatchError) and lines:
-        # Safe and actionable: only a chunk set name and embedder ids, never a key or URL.
+    if isinstance(exc, EmbedderMismatchError | EmbeddingError) and lines:
+        # Safe and actionable: messages we wrote ourselves (a chunk set name, embedder ids,
+        # an HTTP code), never a key or URL.
         return f"Error: {make_preview(lines[0], 300)}"
     first = make_preview(lines[0], 200) if lines else ""
     return f"Error: {type(exc).__name__}: {first}" if first else f"Error: {type(exc).__name__}"

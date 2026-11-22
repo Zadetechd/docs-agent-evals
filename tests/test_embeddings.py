@@ -8,6 +8,7 @@ import pytest
 from google.genai import errors as genai_errors
 
 from app.embeddings import (
+    EmbeddingError,
     GeminiEmbedder,
     HashEmbedder,
     build_embedding_text,
@@ -160,10 +161,14 @@ def test_gemini_retries_429_with_waits():
 def test_gemini_gives_up_after_three_retries():
     sleeps = []
     client = FakeClient([rate_limit_error()] * 4)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(EmbeddingError) as info:
         make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == [2, 4, 8]
     assert len(client.calls) == 4
+    assert str(info.value) == (
+        "Gemini rate limit (HTTP 429): gave up after 3 retries. "
+        "Try again later or lower EMBED_BATCH_SIZE."
+    )
 
 
 def test_gemini_non_429_not_retried():
@@ -172,10 +177,12 @@ def test_gemini_non_429_not_retried():
         500, {"error": {"code": 500, "message": "server broke", "status": "INTERNAL"}}
     )
     client = FakeClient([err])
-    with pytest.raises(genai_errors.ServerError):
+    with pytest.raises(EmbeddingError) as info:
         make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == []
     assert len(client.calls) == 1
+    # Only the HTTP code and Gemini's status word. Not the "server broke" message text.
+    assert str(info.value) == "Gemini API error (HTTP 500 INTERNAL)."
 
 
 def test_gemini_client_error_400_not_retried():
@@ -184,10 +191,12 @@ def test_gemini_client_error_400_not_retried():
     )
     sleeps = []
     client = FakeClient([err])
-    with pytest.raises(genai_errors.ClientError):
+    with pytest.raises(EmbeddingError) as info:
         make_gemini(client, sleeps).embed_query("hi")
     assert sleeps == []
     assert len(client.calls) == 1
+    assert str(info.value) == "Gemini API error (HTTP 400 INVALID_ARGUMENT)."
+    assert "bad request" not in str(info.value)
 
 
 def test_gemini_batches_of_100():
@@ -203,14 +212,35 @@ def test_gemini_output_is_renormalised():
 
 
 def test_gemini_wrong_size_vector_raises():
-    with pytest.raises(ValueError):
+    with pytest.raises(EmbeddingError, match="size 3072, expected 768"):
         make_gemini(FakeClient(dim=3072)).embed_documents(["a"])
+
+
+def test_gemini_zero_vector_raises_embedding_error():
+    with pytest.raises(EmbeddingError):
+        make_gemini(FakeClient(value=0.0)).embed_documents(["a"])
+
+
+def test_gemini_non_api_error_is_not_wrapped():
+    # A network error has no HTTP code. It is left alone, so the CLIs print only its class.
+    client = FakeClient([ConnectionError("secret host name")])
+    with pytest.raises(ConnectionError):
+        make_gemini(client).embed_query("hi")
+
+
+def test_gemini_api_error_with_odd_status_word_leaves_it_out():
+    err = genai_errors.ServerError(
+        503, {"error": {"code": 503, "message": "m", "status": "bad status; SECRET-KEY-123"}}
+    )
+    with pytest.raises(EmbeddingError) as info:
+        make_gemini(FakeClient([err])).embed_query("hi")
+    assert str(info.value) == "Gemini API error (HTTP 503)."
 
 
 def test_gemini_wrong_count_raises():
     client = FakeClient()
     client.embed_content = lambda model, contents, config: SimpleNamespace(embeddings=[])
-    with pytest.raises(ValueError):
+    with pytest.raises(EmbeddingError):
         make_gemini(client).embed_documents(["a"])
 
 
@@ -227,10 +257,10 @@ def test_gemini_task_types_and_dimension():
 
 def test_gemini_key_not_in_error_message():
     key = "SECRET-KEY-123"
-    for script, exc_type in (([rate_limit_error()] * 4, RuntimeError),):
+    for script, exc_type in (([rate_limit_error()] * 4, EmbeddingError),):
         with pytest.raises(exc_type) as info:
             make_gemini(FakeClient(script), key=key).embed_query("hi")
         assert key not in str(info.value)
-    with pytest.raises(ValueError) as info:
+    with pytest.raises(EmbeddingError) as info:
         make_gemini(FakeClient(dim=5), key=key).embed_query("hi")
     assert key not in str(info.value)

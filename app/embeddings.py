@@ -23,6 +23,18 @@ GEMINI_BATCH_SIZE = 100
 RETRY_WAITS = (2, 4, 8)
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+# Gemini's status word, like RESOURCE_EXHAUSTED. We only print it if it looks like this.
+_STATUS_WORD_RE = re.compile(r"^[A-Z_]{1,40}$")
+
+
+class EmbeddingError(Exception):
+    """The embedding step failed. The message is written by us and is safe to print.
+
+    It never holds request text, response text, a key or a connection string. Only these
+    are ever included: an HTTP code, Gemini's status word, retry counts and sizes. The
+    ingest and search commands print this message in full. Any other error type prints
+    only its class name.
+    """
 
 
 class Embedder(Protocol):
@@ -92,6 +104,22 @@ class HashEmbedder:
         return self._embed(text)
 
 
+def _http_code(exc: Exception) -> int | None:
+    """The HTTP code of a Gemini API error, or None if this is not one."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int) and not isinstance(code, bool) and 100 <= code <= 599:
+        return code
+    return None
+
+
+def _describe_api_error(exc: Exception, code: int) -> str:
+    """Safe one-line text for a Gemini API error: only the HTTP code and the status word."""
+    status = getattr(exc, "status", None)
+    if isinstance(status, str) and _STATUS_WORD_RE.match(status):
+        return f"Gemini API error (HTTP {code} {status})."
+    return f"Gemini API error (HTTP {code})."
+
+
 def _is_rate_limit(exc: Exception) -> bool:
     # The google-genai SDK errors carry the HTTP status in a `code` attribute.
     # Other HTTP libraries use `status_code`. Checking the attribute (not the
@@ -129,13 +157,18 @@ class GeminiEmbedder:
         response = self._call_with_retry(batch, config)
         embeddings = response.embeddings
         if embeddings is None or len(embeddings) != len(batch):
-            raise ValueError("Embedding service returned a different number of vectors.")
+            raise EmbeddingError("Gemini returned a different number of vectors than texts.")
         out: list[list[float]] = []
         for emb in embeddings:
-            values = list(emb.values)
+            values = list(emb.values or [])
             if len(values) != EMBEDDING_DIM:
-                raise ValueError(f"Embedding has {len(values)} numbers, expected {EMBEDDING_DIM}.")
-            out.append(_normalise([float(v) for v in values]))
+                raise EmbeddingError(
+                    f"Gemini returned a vector of size {len(values)}, expected {EMBEDDING_DIM}."
+                )
+            try:
+                out.append(_normalise([float(v) for v in values]))
+            except (ValueError, TypeError):
+                raise EmbeddingError("Gemini returned an empty or unusable vector.") from None
         return out
 
     def _call_with_retry(self, batch: list[str], config: dict[str, Any]) -> Any:
@@ -146,13 +179,21 @@ class GeminiEmbedder:
                     model=self.model, contents=batch, config=config
                 )
             except Exception as exc:
-                if not _is_rate_limit(exc):
-                    raise
-                if retries >= len(RETRY_WAITS):
-                    # Fresh generic error: never pass on text that might hold request details.
-                    raise RuntimeError("Embedding service rate limit: retries used up.") from None
-                self._sleep(RETRY_WAITS[retries])
-                retries += 1
+                if _is_rate_limit(exc):
+                    if retries >= len(RETRY_WAITS):
+                        # `from None`: our own message only, so nothing from the request
+                        # or the response can leak through the chained error.
+                        raise EmbeddingError(
+                            f"Gemini rate limit (HTTP 429): gave up after {retries} retries. "
+                            "Try again later or lower EMBED_BATCH_SIZE."
+                        ) from None
+                    self._sleep(RETRY_WAITS[retries])
+                    retries += 1
+                    continue
+                code = _http_code(exc)
+                if code is None:
+                    raise  # not a Gemini API error: let the caller decide (class name only)
+                raise EmbeddingError(_describe_api_error(exc, code)) from None
 
     def _embed_all(self, texts: list[str], task_type: str) -> list[list[float]]:
         out: list[list[float]] = []

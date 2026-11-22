@@ -41,7 +41,13 @@ from app.chunking import chunk_document
 from app.cleaning import clean_markdown
 from app.config import Settings, get_settings
 from app.db import connect
-from app.embeddings import EMBEDDING_DIM, Embedder, build_embedding_text, get_embedder
+from app.embeddings import (
+    EMBEDDING_DIM,
+    Embedder,
+    EmbeddingError,
+    build_embedding_text,
+    get_embedder,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The real docs first, then the planted-trap fixture pages (if that folder exists yet).
@@ -319,6 +325,10 @@ def main(argv: list[str] | None = None) -> int:
         problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
         print(f"Error: invalid arguments ({problems})", file=sys.stderr)
         return 2
+    except EmbeddingError as exc:
+        # We wrote this message ourselves and it holds no keys or request text: print it all.
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     except (IngestError, OSError, UnicodeDecodeError) as exc:
         first = (str(exc).splitlines() or [""])[0][:200]
         print(f"Error: {type(exc).__name__}: {first}", file=sys.stderr)
