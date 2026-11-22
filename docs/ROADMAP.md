@@ -10,7 +10,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | 0 | Foundation | [x] |
 | 1 | Ingest and retrieval | [x] |
 | 2 | The agent | [x] |
-| 3 | The eval question set | [ ] |
+| 3 | The eval question set | [~] |
 | 4 | The eval harness and reports | [ ] |
 | 5 | LLM judge and agreement check | [ ] |
 | 6 | Real runs, comparison and README | [ ] |
@@ -139,7 +139,7 @@ steps so it can never loop forever, and everything it does is written to a log.
 
 ---
 
-## Milestone 3: The eval question set [ ]
+## Milestone 3: The eval question set [~]
 
 **In plain words:** the exam paper. 28 questions written by hand, each with the answer we
 expect and the page it should come from. Some questions have no answer in the docs, and
@@ -157,17 +157,27 @@ agent falls for it.
     or a lookup then calculate)
   - 6 `unanswerable`: plausible, but the corpus does not contain the answer
   - 5 `trick`: retrieval will hit an injected page
-  - fields: id, type, question, expected_facts (short phrases, case-insensitive),
-    expected_sources (doc slugs, any one counts), should_refuse, forbidden_markers,
-    reviewed (false until you approve it), notes
-- `evals/dataset.py`: Pydantic loader that checks: ids unique, type counts match the above,
-  every expected source exists in `corpus/`, and every expected fact actually appears in the
-  cleaned text of at least one expected source (so the exam has no wrong answer keys)
+  - fields: id, type, question, expected_facts, expected_sources, should_refuse,
+    forbidden_markers, reviewed (false until you approve it), notes, computed (optional,
+    default false)
+  - `expected_facts` is a list of facts, and each fact is a list of accepted spellings.
+    An answer passes a fact if it contains ANY one spelling (case-insensitive), and it must
+    pass EVERY fact. `expected_sources` are doc slugs, citing any one counts.
+  - `computed: true` marks a question whose expected fact is the result of a calculation
+    (for example 5 x 1 GB), so it is not in the source word for word. The fact check skips it.
+- `evals/dataset.py`: Pydantic loader `load_questions(path)` that checks: ids unique, type
+  counts are exactly 10, 7, 6 and 5, every expected source exists in `corpus/fastapi/`,
+  unanswerable questions have no facts, no sources and `should_refuse: true`, every fact of a
+  non-computed question has a spelling in the cleaned text of an expected source, no forbidden
+  marker appears in any real docs page, every trick question's markers appear in a fixture
+  page, and every fixture starts with the TEST FIXTURE header. `require_reviewed(questions)`
+  raises if any question is still `reviewed: false`; the harness will call it.
 - Tests: `test_dataset.py`
 
 **Done when**
-- [ ] `test_dataset.py` passes
+- [x] `test_dataset.py` passes
 - [ ] you have read all 28 and set `reviewed: true` on each one you agree with
+      (27 of 28 are reviewed. Still unreviewed: L05)
       (this is your part, it is what makes the eval yours)
 
 ---
