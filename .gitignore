@@ -22,3 +22,6 @@ logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Eval reports from the mock provider (never commit these)
+reports/_mock/

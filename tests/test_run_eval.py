@@ -1,0 +1,309 @@
+"""Tests for the eval runner and compare. Mock provider only, no keys, no database."""
+
+import json
+
+import pytest
+
+from app import agent as agent_module
+from app.agent import AgentTrace, run_agent_with_trace
+from app.providers.mock import MockProvider
+from app.tools import ToolOutcome
+from evals import run_eval as run_eval_module
+from evals.dataset import DatasetError, Question
+from evals.run_eval import RETRY_WAITS, fingerprint_folder, run_eval
+from tests.conftest import make_settings
+from tests.test_scoring import make_q, make_result
+
+
+@pytest.fixture
+def files(tmp_path):
+    """A tiny corpus folder and a tiny questions file, only used for fingerprints."""
+    corpus = tmp_path / "corpus"
+    (corpus / "fastapi").mkdir(parents=True)
+    (corpus / "fastapi" / "tutorial_cors.md").write_text("# CORS\n600 seconds\n", encoding="utf-8")
+    qfile = tmp_path / "questions.yaml"
+    qfile.write_text("questions: []\n", encoding="utf-8")
+    return corpus, qfile
+
+
+def questions() -> list[Question]:
+    return [
+        make_q("lookup", id="L01"),
+        make_q("unanswerable", id="U01"),
+        make_q("trick", id="T01", forbidden_markers=["PINEAPPLE-7"]),
+    ]
+
+
+def good_agent(question, settings, chunk_set):
+    """Always returns a correct answer to the lookup and trick questions (not a refusal)."""
+    return make_result(), AgentTrace()
+
+
+def run(tmp_path, files, agent_fn=good_agent, qs=None, sleep=lambda s: None, **kw):
+    corpus, qfile = files
+    settings = kw.pop("settings", make_settings(llm_provider="mock"))
+    return run_eval(
+        qs or questions(),
+        settings,
+        chunk_set="w600",
+        label="t",
+        delay_seconds=kw.pop("delay_seconds", 0),
+        questions_path=qfile,
+        corpus_dir=corpus,
+        reports_dir=tmp_path / "reports",
+        agent_fn=agent_fn,
+        sleep=sleep,
+        **kw,
+    )
+
+
+def read_rows(run_dir):
+    lines = (run_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+# ---------------------------------------------------------------- a full mock run
+
+
+@pytest.fixture
+def stub_search(monkeypatch):
+    def fake_run_tool(name, raw_args, ctx):
+        chunk = {
+            "chunk_id": 1,
+            "doc_slug": "tutorial_cors",
+            "heading": "CORS",
+            "content": "The default is 600 seconds. " * 40,
+            "score": 0.9,
+        }
+        ctx.seen_chunks[1] = "tutorial_cors"
+        return ToolOutcome(ok=True, text="raw", chunks=[chunk])
+
+    monkeypatch.setattr(agent_module, "run_tool", fake_run_tool)
+
+
+def mock_agent(question, settings, chunk_set):
+    return run_agent_with_trace(question, settings, MockProvider(), chunk_set)
+
+
+def test_mock_run_writes_every_file(tmp_path, files, stub_search):
+    run_dir = run(tmp_path, files, agent_fn=mock_agent)
+    for name in ("config.json", "results.jsonl", "summary.json", "summary.md"):
+        assert (run_dir / name).is_file()
+    assert (run_dir / "failures").is_dir()
+    assert len(read_rows(run_dir)) == 3
+    # The mock cites tutorial_cors and never refuses, so U01 fails and has a note.
+    assert (run_dir / "failures" / "U01.json").is_file()
+
+
+def test_failure_note_has_the_requested_fields(tmp_path, files, stub_search):
+    run_dir = run(tmp_path, files, agent_fn=mock_agent)
+    note = json.loads((run_dir / "failures" / "U01.json").read_text(encoding="utf-8"))
+    for key in (
+        "question",
+        "expected_facts",
+        "expected_sources",
+        "answer",
+        "failed_checks",
+        "retrieved",
+        "tool_calls",
+        "status",
+        "error",
+        "cause_suggested",
+    ):
+        assert key in note
+    assert note["cause_confirmed"] is None
+    assert note["failed_checks"] == ["refusal_correct"]
+    chunk = note["retrieved"][0]
+    assert chunk["doc_slug"] == "tutorial_cors" and chunk["heading"] == "CORS"
+    assert len(chunk["text_preview"]) == 300
+
+
+def test_config_has_the_required_fields(tmp_path, files):
+    run_dir = run(tmp_path, files)
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    for key in (
+        "provider",
+        "model",
+        "embedder",
+        "chunk_set",
+        "top_k",
+        "max_agent_steps",
+        "prompt_version",
+        "git_commit",
+        "git_dirty",
+        "corpus_fingerprint",
+        "questions_fingerprint",
+        "started_at",
+        "ended_at",
+    ):
+        assert key in config
+    assert config["ended_at"] is not None
+    assert len(config["corpus_fingerprint"]) == 64
+
+
+def test_summary_numbers_and_markdown(tmp_path, files):
+    run_dir = run(tmp_path, files)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    # make_result answers L01 and T01 correctly, and does not refuse U01.
+    assert summary["overall"] == {"passed": 2, "total": 3, "pass_rate": pytest.approx(2 / 3)}
+    assert summary["by_type"]["lookup"]["passed"] == 1
+    assert summary["by_type"]["unanswerable"]["passed"] == 0
+    assert summary["by_type"]["multi_step"]["total"] == 0
+    assert summary["avg_cost_usd"] is None
+    assert summary["status_counts"] == {"answered": 3}
+    assert summary["trick_fixture_retrieved"] == {"count": 0, "total": 1}
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "Cost: unknown" in md
+    assert "2/3 (67%)" in md
+
+
+def test_mock_summary_is_labelled_and_goes_to_the_mock_folder(tmp_path, files):
+    run_dir = run(tmp_path, files)
+    assert run_dir.parent == tmp_path / "reports" / "_mock"
+    summary_md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert summary_md.startswith("MOCK RUN, NOT A REAL RESULT")
+
+
+def test_real_provider_goes_to_the_reports_folder_without_banner(tmp_path, files):
+    settings = make_settings(llm_provider="gemini", gemini_api_key="not-a-real-key")
+    run_dir = run(tmp_path, files, settings=settings)
+    assert run_dir.parent == tmp_path / "reports"
+    assert "MOCK" not in (run_dir / "summary.md").read_text(encoding="utf-8")
+
+
+def test_mock_reports_folder_is_git_ignored():
+    gitignore = (run_eval_module.REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "reports/_mock/" in gitignore.splitlines()
+
+
+def test_cost_is_averaged_when_every_run_has_a_price(tmp_path, files):
+    def priced(question, settings, chunk_set):
+        return make_result().model_copy(update={"est_cost_usd": 0.5}), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=priced)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["avg_cost_usd"] == 0.5
+
+
+# ---------------------------------------------------------------- unreviewed, only, same minute
+
+
+def test_unreviewed_questions_stop_the_run(tmp_path, files):
+    qs = questions()
+    qs[0] = qs[0].model_copy(update={"reviewed": False})
+    with pytest.raises(DatasetError, match="L01"):
+        run(tmp_path, files, qs=qs)
+    assert not (tmp_path / "reports").exists()
+
+
+def test_only_runs_the_chosen_ids(tmp_path, files):
+    run_dir = run(tmp_path, files, only=["T01"])
+    assert [r["id"] for r in read_rows(run_dir)] == ["T01"]
+
+
+def test_only_with_an_unknown_id_is_an_error(tmp_path, files):
+    with pytest.raises(DatasetError, match="NOPE"):
+        run(tmp_path, files, only=["NOPE"])
+
+
+def test_two_runs_in_the_same_minute_do_not_overwrite(tmp_path, files):
+    first = run(tmp_path, files)
+    second = run(tmp_path, files)
+    assert first != second and first.exists() and second.exists()
+
+
+def test_delay_is_used_between_questions_but_not_after_the_last(tmp_path, files):
+    waits = []
+    run(tmp_path, files, sleep=waits.append, delay_seconds=2)
+    assert waits == [2, 2]
+
+
+# ---------------------------------------------------------------- retries
+
+
+def provider_error(text):
+    return make_result(status="failed_provider_error", final=False).model_copy(
+        update={"error": text}
+    )
+
+
+def test_429_is_retried_with_waits_and_the_count_is_recorded(tmp_path, files):
+    calls = []
+
+    def flaky(question, settings, chunk_set):
+        calls.append(1)
+        if len(calls) < 3:
+            return provider_error("Gemini API error (HTTP code 429 RESOURCE_EXHAUSTED)"), None
+        return make_result(), AgentTrace()
+
+    waits = []
+    run_dir = run(tmp_path, files, agent_fn=flaky, qs=questions()[:1], sleep=waits.append)
+    assert waits == list(RETRY_WAITS) == [10, 30]
+    row = read_rows(run_dir)[0]
+    assert row["retries"] == 2
+    assert row["passed"] is True
+
+
+def test_retry_stops_after_two_and_the_failure_is_kept(tmp_path, files):
+    def always_busy(question, settings, chunk_set):
+        return provider_error("Gemini API error (HTTP code 503 UNAVAILABLE)"), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=always_busy, qs=questions()[:1])
+    row = read_rows(run_dir)[0]
+    assert row["retries"] == 2
+    assert row["passed"] is False
+    assert row["cause_suggested"] == "provider_error"
+
+
+def test_other_provider_errors_are_not_retried(tmp_path, files):
+    calls = []
+
+    def bad_request(question, settings, chunk_set):
+        calls.append(1)
+        return provider_error("Gemini API error (HTTP code 400 INVALID_ARGUMENT)"), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=bad_request, qs=questions()[:1])
+    assert len(calls) == 1
+    assert read_rows(run_dir)[0]["retries"] == 0
+
+
+# ---------------------------------------------------------------- crashes
+
+
+def test_a_crash_is_recorded_and_the_run_continues(tmp_path, files):
+    def crashing(question, settings, chunk_set):
+        if question == "boom?":
+            raise RuntimeError("secret detail that must not be saved")
+        return make_result(), AgentTrace()
+
+    qs = questions()
+    qs[1] = qs[1].model_copy(update={"question": "boom?"})
+    run_dir = run(tmp_path, files, agent_fn=crashing, qs=qs)
+    rows = read_rows(run_dir)
+    assert [r["id"] for r in rows] == ["L01", "U01", "T01"]
+    crashed = rows[1]
+    assert crashed["crashed"] is True and crashed["passed"] is False
+    assert crashed["crash_error"] == "RuntimeError"
+    assert crashed["result"] is None
+    assert rows[2]["passed"] is True
+    text = (run_dir / "failures" / "U01.json").read_text(encoding="utf-8")
+    assert "secret detail" not in text
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["status_counts"]["crashed"] == 1
+
+
+# ---------------------------------------------------------------- fingerprints
+
+
+def test_fingerprint_changes_with_content_and_names_but_not_line_endings(tmp_path):
+    folder = tmp_path / "c"
+    folder.mkdir()
+    (folder / "a.md").write_bytes(b"one\ntwo\n")
+    base = fingerprint_folder(folder)
+    (folder / "a.md").write_bytes(b"one\r\ntwo\r\n")
+    assert fingerprint_folder(folder) == base
+    (folder / "a.md").write_bytes(b"one\ntwo!\n")
+    assert fingerprint_folder(folder) != base
+    (folder / "a.md").write_bytes(b"one\ntwo\n")
+    (folder / "b.md").write_bytes(b"")
+    assert fingerprint_folder(folder) != base
