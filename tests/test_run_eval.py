@@ -9,6 +9,7 @@ from app.agent import AgentTrace, run_agent_with_trace
 from app.providers.mock import MockProvider
 from app.tools import ToolOutcome
 from evals import run_eval as run_eval_module
+from evals.compare import main as compare_main
 from evals.dataset import DatasetError, Question
 from evals.run_eval import RETRY_WAITS, fingerprint_folder, run_eval
 from tests.conftest import make_settings
@@ -307,3 +308,52 @@ def test_fingerprint_changes_with_content_and_names_but_not_line_endings(tmp_pat
     (folder / "a.md").write_bytes(b"one\ntwo\n")
     (folder / "b.md").write_bytes(b"")
     assert fingerprint_folder(folder) != base
+
+
+# ---------------------------------------------------------------- compare
+
+
+def two_runs(tmp_path, files, agent_b=None):
+    """Run A (everything answered) and B (optionally different) into separate folders."""
+    run_a = run(tmp_path / "a", files)
+    run_b = run(tmp_path / "b", files, agent_fn=agent_b or good_agent)
+    return run_a, run_b
+
+
+def test_compare_prints_the_table_and_the_flips(tmp_path, files, capsys):
+    def worse(question, settings, chunk_set):
+        return make_result(answer="no idea"), AgentTrace()
+
+    run_a, run_b = two_runs(tmp_path, files, agent_b=worse)
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    for row in ("| overall", "| lookup", "| multi_step", "| unanswerable", "| trick"):
+        assert row in out
+    assert "| avg latency" in out and "| avg tokens" in out
+    assert "2/3 (67%)" in out and "0/3 (0%)" in out
+    assert "-67 pts" in out
+    assert "Pass to fail (B is worse): L01, T01" in out
+    assert "Fail to pass (B is better): none" in out
+    assert "MOCK RUN, NOT A REAL RESULT" in out
+
+
+def test_compare_refuses_when_the_questions_file_differs(tmp_path, files, capsys):
+    run_a = run(tmp_path / "a", files)
+    files[1].write_text("questions: []\n# edited\n", encoding="utf-8")
+    run_b = run(tmp_path / "b", files)
+    assert compare_main([str(run_a), str(run_b)]) == 1
+    err = capsys.readouterr().err
+    assert "questions.yaml differs" in err
+
+
+def test_compare_refuses_when_the_corpus_differs(tmp_path, files, capsys):
+    run_a = run(tmp_path / "a", files)
+    (files[0] / "fastapi" / "tutorial_cors.md").write_text("changed", encoding="utf-8")
+    run_b = run(tmp_path / "b", files)
+    assert compare_main([str(run_a), str(run_b)]) == 1
+    assert "corpus differs" in capsys.readouterr().err
+
+
+def test_compare_reports_a_missing_folder(tmp_path, capsys):
+    assert compare_main([str(tmp_path / "nope"), str(tmp_path / "nope2")]) == 1
+    assert "Cannot read" in capsys.readouterr().err
