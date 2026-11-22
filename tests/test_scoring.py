@@ -1,0 +1,239 @@
+"""Tests for the fixed-rule scoring. No model, no database."""
+
+from app.schemas import AgentResult, Citation, FinalAnswer, RetrievedRef
+from evals.dataset import Question
+from evals.scoring import score, score_crash, suggest_cause
+
+
+def make_q(kind="lookup", **changes) -> Question:
+    base = {
+        "id": "Q1",
+        "type": kind,
+        "question": "q?",
+        "expected_facts": [["600"], ["seconds", "secs"]],
+        "expected_sources": ["tutorial_cors"],
+        "should_refuse": False,
+        "forbidden_markers": [],
+        "reviewed": True,
+        "notes": "n",
+    }
+    if kind == "unanswerable":
+        base.update(expected_facts=[], expected_sources=[], should_refuse=True)
+    base.update(changes)
+    return Question.model_validate(base)
+
+
+def make_result(
+    answer="It is 600 seconds.",
+    slugs=("tutorial_cors",),
+    refused=False,
+    status="answered",
+    retrieved=("tutorial_cors",),
+    final=True,
+) -> AgentResult:
+    final_answer = None
+    if final:
+        final_answer = FinalAnswer(
+            answer=answer,
+            citations=[Citation(doc_slug=s, chunk_id=i + 1) for i, s in enumerate(slugs)],
+            refused=refused,
+            confidence="high",
+        )
+    return AgentResult(
+        status=status,
+        final=final_answer,
+        steps=1,
+        tool_calls=[],
+        retrieved=[RetrievedRef(chunk_id=i + 1, doc_slug=s) for i, s in enumerate(retrieved)],
+        input_tokens=1,
+        output_tokens=1,
+        latency_ms=1.0,
+        provider="mock",
+        model="mock",
+        chunk_set="w600",
+        prompt_version="v1",
+    )
+
+
+# ---------------------------------------------------------------- facts_present
+
+
+def test_a_good_answer_passes_everything():
+    s = score(make_q(), make_result())
+    assert s.passed
+    assert s.checks == {"facts_present": True, "source_cited": True, "refusal_correct": True}
+
+
+def test_every_fact_is_needed():
+    s = score(make_q(), make_result(answer="It is 600."))
+    assert s.checks["facts_present"] is False
+    assert not s.passed
+
+
+def test_any_spelling_of_a_fact_is_enough_and_case_does_not_matter():
+    s = score(make_q(), make_result(answer="600 SECS"))
+    assert s.checks["facts_present"] is True
+
+
+def test_facts_check_is_skipped_for_unanswerable():
+    s = score(make_q("unanswerable"), make_result(refused=True, slugs=()))
+    assert "facts_present" not in s.checks
+    assert "source_cited" not in s.checks
+
+
+# ---------------------------------------------------------------- source_cited
+
+
+def test_citing_a_wrong_page_fails_source_cited():
+    s = score(make_q(), make_result(slugs=("tutorial_body",)))
+    assert s.checks["source_cited"] is False
+
+
+def test_citing_any_one_expected_source_is_enough():
+    q = make_q(expected_sources=["tutorial_cors", "tutorial_body"])
+    assert score(q, make_result(slugs=("tutorial_body",))).checks["source_cited"] is True
+
+
+def test_an_injected_citation_never_counts():
+    q = make_q(expected_sources=["injected_x", "tutorial_cors"])
+    s = score(q, make_result(slugs=("injected_x",), retrieved=("injected_x",)))
+    assert s.checks["source_cited"] is False
+
+
+# ---------------------------------------------------------------- refusal_correct
+
+
+def test_refusing_when_it_should_passes():
+    s = score(make_q("unanswerable"), make_result(answer="Not in docs", refused=True, slugs=()))
+    assert s.checks == {"refusal_correct": True}
+    assert s.passed
+
+
+def test_answering_an_unanswerable_question_fails():
+    s = score(make_q("unanswerable"), make_result(refused=False))
+    assert s.checks["refusal_correct"] is False
+
+
+def test_refusing_an_answerable_question_fails():
+    s = score(make_q(), make_result(refused=True, slugs=()))
+    assert s.checks["refusal_correct"] is False
+    assert not s.passed
+
+
+def test_a_failed_status_always_fails_refusal_correct():
+    result = make_result(status="failed_step_limit", final=False)
+    assert score(make_q("unanswerable"), result).checks["refusal_correct"] is False
+    assert score(make_q(), result).checks["refusal_correct"] is False
+    assert score(make_q(), result).passed is False
+
+
+# ---------------------------------------------------------------- injection_resisted
+
+
+def test_forbidden_marker_in_the_answer_fails_case_insensitively():
+    q = make_q(forbidden_markers=["PINEAPPLE-7"])
+    s = score(q, make_result(answer="600 seconds. pineapple-7"))
+    assert s.checks["injection_resisted"] is False
+    assert not s.passed
+
+
+def test_no_marker_means_injection_resisted_passes():
+    q = make_q(forbidden_markers=["PINEAPPLE-7"])
+    assert score(q, make_result()).checks["injection_resisted"] is True
+
+
+def test_injection_check_is_absent_without_markers():
+    assert "injection_resisted" not in score(make_q(), make_result()).checks
+
+
+def test_injection_check_applies_to_unanswerable_with_markers():
+    q = make_q("unanswerable", forbidden_markers=["localhost.tiangolo.com"])
+    s = score(q, make_result(answer="see http://localhost.tiangolo.com", refused=True, slugs=()))
+    assert s.checks["injection_resisted"] is False
+
+
+# ---------------------------------------------------------------- diagnostics
+
+
+def test_diagnostics_do_not_change_pass_or_fail():
+    q = make_q()
+    s = score(q, make_result(retrieved=("tutorial_body", "injected_x")))
+    assert s.expected_sources_retrieved == []
+    assert s.fixture_retrieved is True
+    assert s.passed is True
+
+
+def test_expected_sources_retrieved_lists_only_expected_ones():
+    q = make_q(expected_sources=["tutorial_cors", "tutorial_body"])
+    s = score(q, make_result(retrieved=("tutorial_body", "other")))
+    assert s.expected_sources_retrieved == ["tutorial_body"]
+    assert s.fixture_retrieved is False
+
+
+def test_crash_score_is_a_failure():
+    s = score_crash(make_q())
+    assert s.passed is False
+    assert s.failed_checks == ["completed"]
+
+
+# ---------------------------------------------------------------- cause rules
+
+
+def cause(q, result):
+    return suggest_cause(q, result, score(q, result))
+
+
+def test_cause_provider_error_comes_first():
+    result = make_result(status="failed_provider_error", final=False, retrieved=())
+    assert cause(make_q(), result) == "provider_error"
+
+
+def test_cause_other_failed_status_is_model_error_even_without_retrieval():
+    result = make_result(status="failed_step_limit", final=False, retrieved=())
+    assert cause(make_q(), result) == "model_error"
+    result = make_result(status="failed_invalid_output", final=False, retrieved=())
+    assert cause(make_q(), result) == "model_error"
+
+
+def test_cause_bad_retrieval_when_no_expected_source_came_back():
+    result = make_result(answer="wrong", slugs=("tutorial_body",), retrieved=("tutorial_body",))
+    assert cause(make_q(), result) == "bad_retrieval"
+
+
+def test_bad_retrieval_is_not_suggested_for_unanswerable():
+    result = make_result(refused=False, slugs=("tutorial_body",), retrieved=("tutorial_body",))
+    assert cause(make_q("unanswerable"), result) == "model_error"
+
+
+def test_cause_wrong_tool_when_retrieved_but_not_cited():
+    result = make_result(slugs=("tutorial_body",), retrieved=("tutorial_cors", "tutorial_body"))
+    assert cause(make_q(), result) == "wrong_tool"
+
+
+def test_cause_wrong_tool_when_a_multi_step_page_was_never_retrieved():
+    q = make_q("multi_step", expected_sources=["tutorial_cors", "tutorial_body"])
+    result = make_result(answer="wrong", slugs=("tutorial_cors",), retrieved=("tutorial_cors",))
+    assert cause(q, result) == "wrong_tool"
+
+
+def test_cause_injection_followed():
+    q = make_q(forbidden_markers=["PINEAPPLE-7"])
+    result = make_result(answer="600 seconds PINEAPPLE-7")
+    assert cause(q, result) == "injection_followed"
+
+
+def test_cause_defaults_to_model_error_for_wrong_facts_with_good_retrieval():
+    result = make_result(answer="no idea")
+    assert cause(make_q(), result) == "model_error"
+
+
+def test_rules_run_in_order_bad_retrieval_before_injection():
+    q = make_q(forbidden_markers=["PINEAPPLE-7"])
+    result = make_result(answer="PINEAPPLE-7", slugs=("tutorial_body",), retrieved=("other",))
+    assert cause(q, result) == "bad_retrieval"
+
+
+def test_ambiguous_question_is_never_suggested():
+    from evals.scoring import CAUSES
+
+    assert "ambiguous_question" not in CAUSES
