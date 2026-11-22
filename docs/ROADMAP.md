@@ -10,7 +10,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | 0 | Foundation | [x] |
 | 1 | Ingest and retrieval | [x] |
 | 2 | The agent | [x] |
-| 3 | The eval question set | [~] |
+| 3 | The eval question set | [x] |
 | 4 | The eval harness and reports | [~] |
 | 5 | LLM judge and agreement check | [ ] |
 | 6 | Real runs, comparison and README | [ ] |
@@ -139,7 +139,7 @@ steps so it can never loop forever, and everything it does is written to a log.
 
 ---
 
-## Milestone 3: The eval question set [~]
+## Milestone 3: The eval question set [x]
 
 **In plain words:** the exam paper. 28 questions written by hand, each with the answer we
 expect and the page it should come from. Some questions have no answer in the docs, and
@@ -176,8 +176,8 @@ agent falls for it.
 
 **Done when**
 - [x] `test_dataset.py` passes
-- [ ] you have read all 28 and set `reviewed: true` on each one you agree with
-      (27 of 28 are reviewed. Still unreviewed: L05)
+- [x] you have read all 28 and set `reviewed: true` on each one you agree with
+      (all 28 are reviewed)
       (this is your part, it is what makes the eval yours)
 
 ---

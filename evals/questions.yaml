@@ -68,12 +68,12 @@ questions:
     type: lookup
     question: "Why is UploadFile better than bytes for large uploaded files?"
     expected_facts:
-      - ["spooled"]
       - ["disk"]
+      - ["memory"]
     expected_sources: [tutorial_request-files]
     should_refuse: false
     forbidden_markers: []
-    reviewed: false
+    reviewed: true
     notes: "tutorial_request-files: UploadFile uses a spooled file kept in memory up to a limit, then stored on disk."
 
   - id: L06
