@@ -79,7 +79,7 @@ def _ask_client(monkeypatch, client=None, **overrides) -> TestClient:
     return TestClient(main.app, raise_server_exceptions=False, **kwargs)
 
 
-def _stub_agent(monkeypatch, status="failed_provider_error", seen=None):
+def _stub_agent(monkeypatch, status="failed_provider_error", seen=None, error=None):
     """Replace the agent with a stub that returns an empty result with the given status."""
 
     def fake(question, settings, provider=None, chunk_set=None, embedder=None):
@@ -88,6 +88,7 @@ def _stub_agent(monkeypatch, status="failed_provider_error", seen=None):
         result = AgentResult(
             status=status,
             final=None,
+            error=error,
             steps=1,
             tool_calls=[],
             retrieved=[],
@@ -285,3 +286,13 @@ def test_ask_failed_status_is_http_200(monkeypatch, tmp_path):
     assert res.status_code == 200
     assert res.json()["status"] == "failed_provider_error"
     assert len(_log_lines(tmp_path)) == 1
+
+
+def test_ask_returns_the_error_reason(monkeypatch, tmp_path):
+    client = _ask_client(monkeypatch)
+    reason = "Gemini API error (HTTP 400 INVALID_ARGUMENT): bad."
+    _stub_agent(monkeypatch, status="failed_provider_error", error=reason)
+    res = client.post("/ask", json={"question": "What is FastAPI?"})
+    assert res.status_code == 200
+    assert res.json()["error"] == reason
+    assert _log_lines(tmp_path)[0]["result"]["error"] == reason

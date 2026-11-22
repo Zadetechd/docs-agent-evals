@@ -288,7 +288,7 @@ def test_get_provider_gemini_and_claude(monkeypatch):
     assert isinstance(gemini, GeminiProvider)
     assert isinstance(claude, ClaudeProvider)
     # The constructor gets the plain key value, and the settings model default model names.
-    assert seen["gemini"] == (FAKE_KEY, "gemini-2.5-flash")
+    assert seen["gemini"] == (FAKE_KEY, "gemini-3.5-flash-lite")
     assert seen["claude"][0] == FAKE_KEY
 
 
@@ -336,3 +336,69 @@ def test_mock_script_exception_item_is_raised():
     provider = MockProvider(script=[ProviderError("boom")])
     with pytest.raises(ProviderError, match="boom"):
         provider.next_step("s", [], TOOLS)
+
+
+# ---------- Error reasons ----------
+
+
+def gemini_api_error(code, status, message):
+    from google.genai import errors as genai_errors
+
+    cls = genai_errors.ClientError if code < 500 else genai_errors.ServerError
+    return cls(code, {"error": {"code": code, "message": message, "status": status}})
+
+
+def _raise_from_gemini(error):
+    client = FakeGeminiClient(error=error)
+    with pytest.raises(ProviderError) as info:
+        GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    assert info.value.__cause__ is None
+    return str(info.value)
+
+
+def test_gemini_api_error_gives_code_status_and_message():
+    error = gemini_api_error(400, "INVALID_ARGUMENT", "Function call is missing a signature.")
+    assert _raise_from_gemini(error) == (
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT): Function call is missing a signature."
+    )
+
+
+def test_gemini_api_error_message_is_cut_to_300_and_one_line():
+    error = gemini_api_error(503, "UNAVAILABLE", "line one\nline two " + "z" * 1000)
+    message = _raise_from_gemini(error)
+    reason = message.split("): ", 1)[1]
+    assert len(reason) == 300
+    assert reason.endswith("...")
+    assert "\n" not in message
+
+
+def test_gemini_api_error_message_never_holds_the_key():
+    error = gemini_api_error(
+        403, "PERMISSION_DENIED", f"bad key {FAKE_KEY} or AIzaSyA1234567890abcdefghijklmnopqrstuv"
+    )
+    message = _raise_from_gemini(error)
+    assert FAKE_KEY not in message
+    assert "AIza" not in message
+    assert message.count("[redacted]") == 2
+
+
+def test_gemini_api_error_odd_status_or_missing_message_is_dropped():
+    odd = gemini_api_error(500, "bad status; drop table", "")
+    assert _raise_from_gemini(odd) == "Gemini API error (HTTP 500)."
+
+
+def test_gemini_other_errors_still_print_only_the_class_name():
+    # No HTTP code: for example a network timeout. Its text could hold request details.
+    assert _raise_from_gemini(TimeoutError(SECRET_ERROR_TEXT)) == (
+        "Gemini request failed (TimeoutError)."
+    )
+
+
+def test_clean_error_text():
+    from app.providers.base import clean_error_text
+
+    assert clean_error_text("  a \x00\x1b[31m b\n\tc ") == "a [31m b c"
+    assert clean_error_text(None) == ""
+    assert clean_error_text(123) == ""
+    assert clean_error_text("x" * 50, limit=10) == "xxxxxxx..."
+    assert clean_error_text("my-secret-key here", secrets=("my-secret-key",)) == "[redacted] here"

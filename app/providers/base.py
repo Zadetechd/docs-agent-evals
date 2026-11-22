@@ -5,6 +5,7 @@ model behind it is the mock, Gemini or Claude. Each provider turns these neutral
 shapes into its own SDK format and turns the answer back.
 """
 
+import re
 from typing import Any, Literal, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -13,10 +14,37 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class ProviderError(Exception):
     """Any failure talking to a model (timeout, 5xx, bad key, odd reply).
 
-    Messages must stay generic. Never put a key, a header or a request body in one,
-    because this text can end up in logs and API responses. The class name of the
-    underlying error is fine to include.
+    The message is stored in the run result and the run log, and returned by /ask, so it
+    must be safe to show. Never put a key, a header or a request body in one. Allowed: our
+    own wording, the class name of the underlying error, an HTTP code, the provider's status
+    word, and the provider's short error message after clean_error_text().
     """
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+# Shape of a Google API key. Removed from any text even if we do not know the key.
+_GOOGLE_KEY = re.compile(r"AIza[0-9A-Za-z_\-]{20,}")
+MAX_PROVIDER_MESSAGE_CHARS = 300
+
+
+def clean_error_text(
+    text: object, limit: int = MAX_PROVIDER_MESSAGE_CHARS, secrets: tuple[str, ...] = ()
+) -> str:
+    """Make a provider's error message safe to store: one line, no keys, cut to `limit`.
+
+    `secrets` are values we know must never appear (our own API key). Anything that is not
+    text gives an empty string.
+    """
+    if not isinstance(text, str):
+        return ""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    text = _GOOGLE_KEY.sub("[redacted]", text)
+    text = " ".join(_CONTROL_CHARS.sub(" ", text).split())
+    if len(text) > limit:
+        text = text[: limit - 3].rstrip() + "..."
+    return text
 
 
 class ToolSpec(BaseModel):

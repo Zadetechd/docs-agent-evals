@@ -15,6 +15,8 @@ from app.retrieval import ChunkSetName
 # Hard upper limit baked into the schema. The real limit comes from settings
 # (which can be lower) and is checked at validation time.
 MAX_QUESTION_CHARS_CEILING = 4000
+# Longest error reason stored in a result. Gemini's own message is cut to 300 before this.
+MAX_ERROR_CHARS = 500
 
 
 class AskRequest(BaseModel):
@@ -96,6 +98,9 @@ class AgentResult(BaseModel):
         "failed_provider_error",
     ]
     final: FinalAnswer | None = None
+    # Why a failed_* run failed, in one short safe sentence (none for answered or refused).
+    # We write it ourselves: it never holds a key, a header or the raw request.
+    error: str | None = Field(default=None, max_length=MAX_ERROR_CHARS)
     steps: int = Field(ge=0)
     tool_calls: list[ToolCallRecord]
     retrieved: list[RetrievedRef]

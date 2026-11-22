@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     # Model provider
     llm_provider: Literal["mock", "gemini", "claude"] = "mock"
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-haiku-5-5"
 

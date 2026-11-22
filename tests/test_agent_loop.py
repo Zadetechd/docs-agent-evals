@@ -446,3 +446,76 @@ def test_end_to_end_mock_hash(test_chunk_set):
     assert (cited.chunk_id, cited.doc_slug) in {(r.chunk_id, r.doc_slug) for r in result.retrieved}
     assert result.tool_calls[0].name == "search_docs"
     assert result.tool_calls[0].ok is True
+
+
+# error reasons
+
+
+def test_provider_error_reason_is_in_result_and_server_log(caplog):
+    error = ProviderError("Gemini API error (HTTP 400 INVALID_ARGUMENT): missing signature.")
+    with caplog.at_level(logging.ERROR):
+        result = run(FakeProvider([error]))
+    assert result.status == "failed_provider_error"
+    assert result.error == "Gemini API error (HTTP 400 INVALID_ARGUMENT): missing signature."
+    assert "HTTP 400 INVALID_ARGUMENT" in caplog.text
+    assert "step 1" in caplog.text
+
+
+def test_provider_error_reason_is_cleaned_and_cut():
+    result = run(FakeProvider([ProviderError("a\nb " + "q" * 2000)]))
+    assert "\n" not in result.error
+    assert len(result.error) <= 500
+
+
+def test_second_step_provider_error_keeps_the_tokens_and_reason(stub_tools):
+    result = run(FakeProvider([tool("search_docs", {"query": "CORS"}), ProviderError("boom")]))
+    assert result.status == "failed_provider_error"
+    assert result.steps == 2
+    assert result.error == "boom"
+    assert (result.input_tokens, result.output_tokens) == (10, 5)
+
+
+def test_step_limit_has_a_reason(stub_tools):
+    result = run(FakeProvider([tool()] * 3), max_agent_steps=3)
+    assert result.status == "failed_step_limit"
+    assert result.error == "No final answer after 3 steps (step limit reached)."
+
+
+def test_invalid_output_reason_says_what_was_wrong(stub_tools):
+    result = run(FakeProvider([text("not json")] * 3))
+    assert result.status == "failed_invalid_output"
+    assert result.error.startswith("Final answer still invalid after 2 retries: ")
+    assert "Your reply was not valid" in result.error
+    # The instruction we send back to the model is not part of the reason.
+    assert "Reply again with JSON only" not in result.error
+
+
+def test_bad_citation_reason_names_the_chunk(stub_tools):
+    bad = text(final_json(chunk_id=99))
+    result = run(FakeProvider([tool("search_docs", {"query": "q"}), bad, bad, bad]))
+    assert result.status == "failed_invalid_output"
+    assert "chunk 99 was not returned by any tool" in result.error
+
+
+def test_fatal_tool_error_reason(monkeypatch):
+    def boom(name, raw_args, ctx):
+        raise FatalToolError("Chunk set x is incomplete (last ingest did not finish).")
+
+    monkeypatch.setattr(agent_module, "run_tool", boom)
+    result = run(FakeProvider([tool("search_docs", {"query": "q"})]))
+    assert result.status == "failed_provider_error"
+    assert result.error == "Chunk set x is incomplete (last ingest did not finish)."
+
+
+def test_unexpected_error_reason_holds_no_details():
+    secret = "postgresql://user:hunter2@host/db"
+    result = run(FakeProvider([RuntimeError(secret)]))
+    assert result.error == "Unexpected error in the agent loop (details are in the server log)."
+    assert "hunter2" not in result.model_dump_json()
+
+
+def test_successful_runs_have_no_error(stub_tools):
+    answered = run(FakeProvider([tool("search_docs", {"query": "q"}), text(final_json())]))
+    refused = run(FakeProvider([text(final_json(refused=True))]))
+    assert answered.status == "answered" and answered.error is None
+    assert refused.status == "refused" and refused.error is None

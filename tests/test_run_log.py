@@ -126,3 +126,22 @@ def test_unicode_question_round_trips_and_result_validates(tmp_path):
     assert record["question"] == question
     assert question in path.read_text(encoding="utf-8")  # stored as text, not escaped
     assert AgentResult.model_validate(record["result"]) == result
+
+
+def test_error_reason_is_stored_in_the_log(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    result = make_result().model_copy(
+        update={
+            "status": "failed_provider_error",
+            "error": "Gemini API error (HTTP 400 INVALID_ARGUMENT): bad.",
+        }
+    )
+    write_run_log(result, "q", {}, path)
+    stored = json.loads(read_lines(path)[0])["result"]
+    assert stored["error"] == "Gemini API error (HTTP 400 INVALID_ARGUMENT): bad."
+
+
+def test_error_is_null_when_there_was_none(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    write_run_log(make_result(), "q", {}, path)
+    assert json.loads(read_lines(path)[0])["result"]["error"] is None

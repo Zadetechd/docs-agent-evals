@@ -26,6 +26,7 @@ class ModelPrice:
 # the reports will then show no cost instead of a wrong one.
 PRICES: dict[str, ModelPrice | None] = {
     "gemini-2.5-flash": None,
+    "gemini-3.5-flash-lite": None,
     "claude-haiku-5-5": None,
 }
 

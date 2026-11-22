@@ -4,11 +4,22 @@ We turn off the SDK's automatic function calling on purpose: the agent loop must
 run the tools itself, so it can validate arguments, count steps and log each call.
 """
 
+import re
 from typing import Any
 
 from pydantic import SecretStr
 
-from app.providers.base import Message, ProviderError, ProviderReply, ToolCall, ToolSpec
+from app.providers.base import (
+    Message,
+    ProviderError,
+    ProviderReply,
+    ToolCall,
+    ToolSpec,
+    clean_error_text,
+)
+
+# Gemini's status word, like RESOURCE_EXHAUSTED or INVALID_ARGUMENT.
+_STATUS_WORD = re.compile(r"^[A-Z_]{1,40}$")
 
 # The google-genai HTTP timeout is in MILLISECONDS (see HttpOptions.timeout).
 # Passing 60 would mean 60 ms, so we convert from seconds.
@@ -27,11 +38,13 @@ class GeminiProvider:
     ) -> None:
         self.model = model
         self._timeout_ms = int(timeout_seconds * _MS_PER_SECOND)
+        key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
+        # Kept only to blank it out of error messages. It is never logged or returned.
+        self._secrets = (key,) if key else ()
         if client is None:
             # Imported here so tests and mock-only runs do not need the SDK.
             from google import genai
 
-            key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
             client = genai.Client(api_key=key)
         self._client = client
 
@@ -98,8 +111,27 @@ class GeminiProvider:
         except ProviderError:
             raise
         except Exception as exc:
-            # Only the class name: the message text may hold request details.
-            raise ProviderError(f"Gemini request failed ({type(exc).__name__}).") from None
+            # `from None`: the original error (and its request details) is not chained.
+            raise ProviderError(self._describe_error(exc)) from None
+
+    def _describe_error(self, exc: Exception) -> str:
+        """Safe reason text for a failed call.
+
+        A Gemini API error has an HTTP code, a status word and a short message from Google.
+        We print those (the message cleaned and cut to 300 characters). Any other error,
+        such as a network timeout, prints only its class name, because its text could hold
+        request details.
+        """
+        code = getattr(exc, "code", None)
+        if not isinstance(code, int) or isinstance(code, bool) or not 100 <= code <= 599:
+            return f"Gemini request failed ({type(exc).__name__})."
+        status = getattr(exc, "status", None)
+        head = f"Gemini API error (HTTP {code}"
+        if isinstance(status, str) and _STATUS_WORD.match(status):
+            head += f" {status}"
+        head += ")"
+        message = clean_error_text(getattr(exc, "message", None), secrets=self._secrets)
+        return f"{head}: {message}" if message else f"{head}."
 
     def _to_reply(self, response: Any) -> ProviderReply:
         usage = getattr(response, "usage_metadata", None)

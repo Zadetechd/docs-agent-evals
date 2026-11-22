@@ -27,10 +27,11 @@ from app.providers.base import (
     ProviderReply,
     assistant_text,
     assistant_tool_call,
+    clean_error_text,
     tool_message,
     user_message,
 )
-from app.schemas import AgentResult, FinalAnswer, RetrievedRef, ToolCallRecord
+from app.schemas import MAX_ERROR_CHARS, AgentResult, FinalAnswer, RetrievedRef, ToolCallRecord
 from app.tools import FatalToolError, ToolContext, ToolOutcome, run_tool, tool_specs, wrap_document
 
 logger = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ def _one_line(text: str) -> str:
 
 
 def _check_final(text: str, seen: dict[int, str]) -> tuple[FinalAnswer | None, str | None]:
-    """Return (answer, None) if valid, or (None, what_was_wrong)."""
+    """Return (answer, None) if valid, or (None, what_was_wrong). No instructions in the text."""
     try:
         final = FinalAnswer.model_validate_json(_strip_fence(text))
     except ValidationError as exc:
@@ -123,7 +124,7 @@ def _check_final(text: str, seen: dict[int, str]) -> tuple[FinalAnswer | None, s
             where = ".".join(str(p) for p in err["loc"]) or "reply"
             parts.append(f"{where}: {err['msg']}")
         detail = _one_line("; ".join(parts))
-        return None, _feedback("Your reply was not valid. " + detail)
+        return None, "Your reply was not valid. " + detail
 
     problems = []
     for cite in final.citations:
@@ -132,7 +133,7 @@ def _check_final(text: str, seen: dict[int, str]) -> tuple[FinalAnswer | None, s
         elif seen[cite.chunk_id] != cite.doc_slug:
             problems.append(f"chunk {cite.chunk_id} has a different doc_slug than the one shown")
     if problems:
-        return None, _feedback("Bad citations: " + "; ".join(problems) + ".")
+        return None, "Bad citations: " + "; ".join(problems) + "."
     return final, None
 
 
@@ -184,7 +185,9 @@ def run_agent_with_trace(
     provider_name = getattr(provider, "name", None) or settings.llm_provider
     model_name = getattr(provider, "model", None) or "unknown"
 
-    def finish(status: str, final: FinalAnswer | None = None) -> tuple[AgentResult, AgentTrace]:
+    def finish(
+        status: str, final: FinalAnswer | None = None, error: str | None = None
+    ) -> tuple[AgentResult, AgentTrace]:
         try:
             cost = estimate_cost(model_name, totals["in"], totals["out"])
         except Exception:
@@ -192,6 +195,7 @@ def run_agent_with_trace(
         result = AgentResult(
             status=status,
             final=final,
+            error=clean_error_text(error, limit=MAX_ERROR_CHARS) or None,
             steps=totals["steps"],
             tool_calls=tool_calls,
             retrieved=list(retrieved.values()),
@@ -221,9 +225,13 @@ def run_agent_with_trace(
             try:
                 reply: ProviderReply = provider.next_step(SYSTEM_PROMPT, messages, specs)
             except ProviderError as exc:
-                # Provider messages are generic by contract, but keep only the class anyway.
-                logger.error("Provider call failed: %s", type(exc).__name__)
-                return finish("failed_provider_error")
+                # Provider messages are safe to show by contract (see ProviderError). The
+                # cleaning in finish() is a second guard: one line, no keys, short.
+                reason = (
+                    clean_error_text(str(exc), limit=MAX_ERROR_CHARS) or "Provider call failed."
+                )
+                logger.error("Provider call failed at step %d: %s", totals["steps"], reason)
+                return finish("failed_provider_error", error=reason)
             totals["in"] += reply.input_tokens
             totals["out"] += reply.output_tokens
 
@@ -245,7 +253,7 @@ def run_agent_with_trace(
                             duration_ms=(time.perf_counter() - t0) * 1000,
                         )
                     )
-                    return finish("failed_provider_error")
+                    return finish("failed_provider_error", error=str(exc))
                 tool_calls.append(
                     ToolCallRecord(
                         name=call.name,
@@ -273,14 +281,24 @@ def run_agent_with_trace(
             final, problem = _check_final(text, ctx.seen_chunks)
             if final is not None:
                 return finish("refused" if final.refused else "answered", final)
+            problem = problem or "Your reply was not valid."
             if retries_used >= MAX_RETRIES:
-                return finish("failed_invalid_output")
+                return finish(
+                    "failed_invalid_output",
+                    error=f"Final answer still invalid after {MAX_RETRIES} retries: {problem}",
+                )
             retries_used += 1
             messages.append(assistant_text(text))
-            messages.append(user_message(problem or "Your reply was not valid."))
+            messages.append(user_message(_feedback(problem)))
 
-        return finish("failed_step_limit")
+        return finish(
+            "failed_step_limit",
+            error=f"No final answer after {settings.max_agent_steps} steps (step limit reached).",
+        )
     except Exception:
         # Last resort. The traceback goes to the log only, never into the result.
         logger.exception("Unexpected error in the agent loop")
-        return finish("failed_provider_error")
+        return finish(
+            "failed_provider_error",
+            error="Unexpected error in the agent loop (details are in the server log).",
+        )
