@@ -181,7 +181,7 @@ def run_agent_with_trace(
     trace = AgentTrace()
     tool_calls: list[ToolCallRecord] = []
     retrieved: dict[int, RetrievedRef] = {}
-    totals = {"steps": 0, "in": 0, "out": 0}
+    totals = {"steps": 0, "in": 0, "out": 0, "think": 0}
     provider_name = getattr(provider, "name", None) or settings.llm_provider
     model_name = getattr(provider, "model", None) or "unknown"
 
@@ -189,7 +189,8 @@ def run_agent_with_trace(
         status: str, final: FinalAnswer | None = None, error: str | None = None
     ) -> tuple[AgentResult, AgentTrace]:
         try:
-            cost = estimate_cost(model_name, totals["in"], totals["out"])
+            # Thinking tokens are billed at the output price, so they count as output here.
+            cost = estimate_cost(model_name, totals["in"], totals["out"] + totals["think"])
         except Exception:
             cost = None
         result = AgentResult(
@@ -201,6 +202,7 @@ def run_agent_with_trace(
             retrieved=list(retrieved.values()),
             input_tokens=totals["in"],
             output_tokens=totals["out"],
+            thinking_tokens=totals["think"],
             latency_ms=(time.perf_counter() - started) * 1000,
             est_cost_usd=cost,
             provider=provider_name,
@@ -234,6 +236,7 @@ def run_agent_with_trace(
                 return finish("failed_provider_error", error=reason)
             totals["in"] += reply.input_tokens
             totals["out"] += reply.output_tokens
+            totals["think"] += reply.thinking_tokens
 
             if reply.tool_call is not None:
                 call = reply.tool_call

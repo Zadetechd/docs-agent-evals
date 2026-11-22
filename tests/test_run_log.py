@@ -145,3 +145,16 @@ def test_error_is_null_when_there_was_none(tmp_path):
     path = tmp_path / "runs.jsonl"
     write_run_log(make_result(), "q", {}, path)
     assert json.loads(read_lines(path)[0])["result"]["error"] is None
+
+
+def test_thinking_tokens_are_stored_in_the_log(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    result = make_result().model_copy(update={"thinking_tokens": 800})
+    write_run_log(result, "q", {}, path)
+    assert json.loads(read_lines(path)[0])["result"]["thinking_tokens"] == 800
+
+
+def test_thinking_tokens_default_to_zero_in_the_log(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    write_run_log(make_result(), "q", {}, path)
+    assert json.loads(read_lines(path)[0])["result"]["thinking_tokens"] == 0

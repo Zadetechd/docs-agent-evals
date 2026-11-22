@@ -134,6 +134,9 @@ class ProviderReply(BaseModel):
     text: str | None = None
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
+    # Tokens the model spent thinking before it replied. Gemini reports them apart from
+    # output_tokens but bills them as output. 0 for providers that do not report any.
+    thinking_tokens: int = Field(default=0, ge=0)
     # The model's whole message exactly as its SDK returned it, or None. The agent loop
     # stores it in the history and hands it back untouched. Gemini 3 needs this: its
     # function calls carry a signature that must be sent back unchanged, and rebuilding

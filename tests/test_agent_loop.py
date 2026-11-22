@@ -519,3 +519,50 @@ def test_successful_runs_have_no_error(stub_tools):
     refused = run(FakeProvider([text(final_json(refused=True))]))
     assert answered.status == "answered" and answered.error is None
     assert refused.status == "refused" and refused.error is None
+
+
+# thinking tokens
+
+
+def _thinking_script():
+    return [
+        ProviderReply(
+            tool_call=ToolCall(name="search_docs", args={"query": "q"}),
+            input_tokens=100,
+            output_tokens=20,
+            thinking_tokens=300,
+        ),
+        ProviderReply(text=final_json(1), input_tokens=200, output_tokens=40, thinking_tokens=500),
+    ]
+
+
+def test_thinking_tokens_are_summed_and_kept_apart_from_output(stub_tools):
+    result = run(FakeProvider(_thinking_script()))
+    assert result.status == "answered"
+    assert result.input_tokens == 300
+    assert result.output_tokens == 60
+    assert result.thinking_tokens == 800
+
+
+def test_cost_bills_thinking_tokens_at_the_output_price(stub_tools, monkeypatch):
+    monkeypatch.setitem(
+        pricing.PRICES,
+        "fake-model",
+        pricing.ModelPrice(2.0, 10.0, "https://example.test/prices", "2026-01-01"),
+    )
+    result = run(FakeProvider(_thinking_script()))
+    expected = 300 / 1e6 * 2.0 + (60 + 800) / 1e6 * 10.0
+    assert result.est_cost_usd == pytest.approx(expected)
+    # Leaving the thinking tokens out would give a smaller number.
+    assert result.est_cost_usd > 300 / 1e6 * 2.0 + 60 / 1e6 * 10.0
+
+
+def test_thinking_tokens_are_counted_on_a_failed_run(stub_tools):
+    script = _thinking_script()[:1] + [ProviderError("boom")]
+    result = run(FakeProvider(script))
+    assert result.status == "failed_provider_error"
+    assert result.thinking_tokens == 300
+
+
+def test_mock_run_has_zero_thinking_tokens(stub_tools):
+    assert run(MockProvider()).thinking_tokens == 0

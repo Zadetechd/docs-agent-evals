@@ -195,6 +195,7 @@ class GeminiProvider:
         usage = getattr(response, "usage_metadata", None)
         input_tokens = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0
         output_tokens = (getattr(usage, "candidates_token_count", None) or 0) if usage else 0
+        thinking_tokens = (getattr(usage, "thoughts_token_count", None) or 0) if usage else 0
 
         candidates = getattr(response, "candidates", None) or []
         content = getattr(candidates[0], "content", None) if candidates else None
@@ -212,6 +213,7 @@ class GeminiProvider:
                     tool_call=ToolCall(name=call.name, args=dict(call.args or {})),
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    thinking_tokens=thinking_tokens,
                     raw=raw,
                 )
 
@@ -222,5 +224,9 @@ class GeminiProvider:
         if not text:
             raise ProviderError("Gemini returned an empty reply.")
         return ProviderReply(
-            text=text, input_tokens=input_tokens, output_tokens=output_tokens, raw=raw
+            text=text,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            thinking_tokens=thinking_tokens,
+            raw=raw,
         )

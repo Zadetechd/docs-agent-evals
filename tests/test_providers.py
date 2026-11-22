@@ -622,3 +622,53 @@ def test_full_agent_loop_with_signed_function_call(monkeypatch):
     sent = client.calls[1]["contents"][1]
     assert sent is call_response.candidates[0].content
     assert sent.parts[0].thought_signature == SIGNATURE
+
+
+# ---------- Thinking tokens ----------
+
+
+def _with_thoughts(response, thoughts):
+    response.usage_metadata = gtypes.GenerateContentResponseUsageMetadata(
+        prompt_token_count=100, candidates_token_count=20, thoughts_token_count=thoughts
+    )
+    return response
+
+
+def test_gemini_reports_thinking_tokens_apart_from_output_tokens():
+    response = _with_thoughts(gemini_response([gtypes.Part(text="hi")]), 345)
+    reply = GeminiProvider(FAKE_KEY, "m", client=FakeGeminiClient(response)).next_step(
+        "s", MESSAGES, TOOLS
+    )
+    assert (reply.input_tokens, reply.output_tokens, reply.thinking_tokens) == (100, 20, 345)
+
+
+def test_gemini_function_call_reply_also_reports_thinking_tokens():
+    response = _with_thoughts(gemini_response([signed_call_part()]), 77)
+    reply = GeminiProvider(FAKE_KEY, "m", client=FakeGeminiClient(response)).next_step(
+        "s", MESSAGES, TOOLS
+    )
+    assert reply.tool_call is not None
+    assert reply.thinking_tokens == 77
+
+
+def test_gemini_missing_thinking_count_is_zero():
+    # gemini_response() sets no thoughts_token_count, like a model that does not think.
+    response = gemini_response([gtypes.Part(text="hi")])
+    reply = GeminiProvider(FAKE_KEY, "m", client=FakeGeminiClient(response)).next_step(
+        "s", MESSAGES, TOOLS
+    )
+    assert reply.thinking_tokens == 0
+
+
+def test_claude_and_mock_replies_have_zero_thinking_tokens():
+    claude_reply = ClaudeProvider(
+        FAKE_KEY, "m", client=FakeClaudeClient(claude_response([TextBlock(type="text", text="x")]))
+    ).next_step("s", MESSAGES, TOOLS)
+    assert claude_reply.thinking_tokens == 0
+    mock_reply = MockProvider().next_step("s", [user_message("q")], TOOLS)
+    assert mock_reply.thinking_tokens == 0
+
+
+def test_negative_thinking_tokens_are_rejected():
+    with pytest.raises(ValidationError):
+        ProviderReply(text="x", input_tokens=1, output_tokens=1, thinking_tokens=-1)

@@ -106,6 +106,9 @@ class AgentResult(BaseModel):
     retrieved: list[RetrievedRef]
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
+    # Tokens spent on thinking, summed over all steps (Gemini only, 0 otherwise). They are
+    # not part of output_tokens, but est_cost_usd bills them at the output price.
+    thinking_tokens: int = Field(default=0, ge=0)
     latency_ms: float = Field(ge=0)
     est_cost_usd: float | None = None
     provider: str
