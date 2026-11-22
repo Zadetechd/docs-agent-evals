@@ -9,7 +9,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 |---|-----------|--------|
 | 0 | Foundation | [x] |
 | 1 | Ingest and retrieval | [x] |
-| 2 | The agent | [~] |
+| 2 | The agent | [x] |
 | 3 | The eval question set | [ ] |
 | 4 | The eval harness and reports | [ ] |
 | 5 | LLM judge and agreement check | [ ] |
@@ -77,7 +77,7 @@ save them, and then, given a question, find the pieces closest in meaning.
 
 ---
 
-## Milestone 2: The agent [~]
+## Milestone 2: The agent [x]
 
 **In plain words:** the part that thinks. It gets a question, decides which tool to use,
 looks things up, and gives a checked answer with sources. It stops after a fixed number of
@@ -131,7 +131,11 @@ steps so it can never loop forever, and everything it does is written to a log.
       3 invalid outputs give a clean failure, unknown tool is rejected, a citation to an
       unseen chunk is rejected, the calculator refuses `__import__('os')` and `9**9**9`
 - [x] `POST /ask` works end to end with the mock provider and hash embedder
-- [ ] one manual run with `LLM_PROVIDER=gemini` works on your machine (you do this)
+- [x] one manual run with `LLM_PROVIDER=gemini` works on your machine (you do this)
+      Done with `gemini-3.5-flash-lite` and chunk set `g600`. "How do I enable CORS in
+      FastAPI?" gave status `answered`, citing `tutorial_cors` chunks, in 4 steps (3
+      `search_docs` calls). "How do I set up GraphQL subscriptions in FastAPI?" gave status
+      `refused`, in 3 steps.
 
 ---
 
@@ -246,3 +250,16 @@ honestly what happened.
 - [ ] README results table matches the report files exactly
 - [ ] "What failed and why" cites real question ids
 - [ ] the real report folders are committed
+
+---
+
+## Findings from manual runs
+
+Notes from real runs on the author's machine, kept here so the README can use them later.
+
+- The Gemini provider passed every mocked test but failed on its first real multi-turn call,
+  because the model's thought signature was not sent back. Mock tests cannot catch provider
+  format rules.
+- The CORS answer included example code that is not in the corpus (the code examples are
+  stripped). The answer was correct but not grounded in retrieved text.
+- The CORS lookup used 3 searches, about 18 seconds and about 8,800 input tokens.
