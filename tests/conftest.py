@@ -52,4 +52,5 @@ def test_chunk_set(owner_url):
     finally:
         with db.connect(owner_url) as conn:
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (name,))
+            conn.execute("DELETE FROM chunk_sets WHERE name = %s", (name,))
             conn.commit()

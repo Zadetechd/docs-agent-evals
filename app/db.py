@@ -22,7 +22,7 @@ from app.config import get_settings
 
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 SAFE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
-READ_ONLY_TABLES = ("documents", "chunks")
+READ_ONLY_TABLES = ("documents", "chunks", "chunk_sets")
 
 
 def connect(url: str) -> psycopg.Connection:

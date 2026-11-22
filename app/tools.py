@@ -225,7 +225,7 @@ def run_tool(name: str, raw_args: Any, ctx: ToolContext) -> ToolOutcome:
 
     try:
         return tool.run(args, ctx)
-    except retrieval.EmbedderMismatchError as exc:
+    except retrieval.ChunkSetNotReadyError as exc:
         raise FatalToolError(str(exc)) from exc
     except Exception as exc:
         # Log the class only: the message of a database error can hold connection details.

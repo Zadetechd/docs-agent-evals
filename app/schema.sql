@@ -44,3 +44,15 @@ CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
     ON chunks USING hnsw (embedding vector_cosine_ops);
 
 CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks (chunk_set);
+
+-- One row per chunk set, saying if its last ingest finished. Ingest clears completed_at when
+-- it starts and fills it (with the counts) only after EVERY document was saved. Search
+-- refuses a set whose completed_at is empty, so a half-built set is never searched.
+CREATE TABLE IF NOT EXISTS chunk_sets (
+    name         TEXT PRIMARY KEY CHECK (name ~ '^[a-z0-9_-]{1,40}$'),
+    embedder     TEXT NOT NULL CHECK (char_length(embedder) BETWEEN 1 AND 100),
+    doc_count    INTEGER NOT NULL DEFAULT 0 CHECK (doc_count >= 0),
+    chunk_count  INTEGER NOT NULL DEFAULT 0 CHECK (chunk_count >= 0),
+    started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at TIMESTAMPTZ
+);

@@ -10,10 +10,15 @@ Running it twice for the same chunk set gives the same rows, never duplicates:
 for every document, the old chunks of that set are deleted and the new ones are
 inserted inside ONE transaction (all or nothing).
 
+Every chunk set has a row in the chunk_sets table. It is marked "not finished" when ingest
+starts and "finished" only after every document was saved. Search refuses a set that is not
+finished, so a run that stopped half way can never be searched by mistake.
+
 Known gaps:
 - Chunks of a page that was removed from corpus/ are not deleted.
-- If a run fails part-way, the documents already finished stay loaded. Just run it
-  again: ingest is idempotent, so the re-run fixes the rest without duplicates.
+- If a run fails part-way, the documents already finished stay loaded, but the set stays
+  marked "not finished". Just run it again: ingest is idempotent, so the re-run fixes the
+  rest without duplicates and then marks the set finished.
 """
 
 import argparse
@@ -198,6 +203,22 @@ SET title = EXCLUDED.title,
 RETURNING id
 """
 
+# Starting (or restarting) a run: not finished, counts back to zero.
+START_CHUNK_SET_SQL = """
+INSERT INTO chunk_sets (name, embedder, doc_count, chunk_count, started_at, completed_at)
+VALUES (%s, %s, 0, 0, now(), NULL)
+ON CONFLICT (name) DO UPDATE
+SET embedder = EXCLUDED.embedder,
+    doc_count = 0,
+    chunk_count = 0,
+    started_at = now(),
+    completed_at = NULL
+"""
+
+FINISH_CHUNK_SET_SQL = """
+UPDATE chunk_sets SET doc_count = %s, chunk_count = %s, completed_at = now() WHERE name = %s
+"""
+
 DELETE_CHUNKS_SQL = "DELETE FROM chunks WHERE document_id = %s AND chunk_set = %s"
 
 INSERT_CHUNK_SQL = """
@@ -237,6 +258,9 @@ def ingest_corpus(
         # wait for the embedding service. Set it before anything else runs.
         conn.autocommit = True
         register_vector(conn)
+        # Mark the set "not finished" BEFORE the first chunk is touched. If anything fails
+        # from here on, search keeps refusing this set until a full run completes.
+        conn.execute(START_CHUNK_SET_SQL, (request.chunk_set, embedder_id))
         for source in files:
             raw = source.path.read_bytes()
             relative = source.path.relative_to(root).as_posix()
@@ -277,6 +301,9 @@ def ingest_corpus(
                     )
             total_chunks += len(doc.chunks)
             total_words += sum(c.word_count for c in doc.chunks)
+
+        # Only now, after every document succeeded, does the set become searchable.
+        conn.execute(FINISH_CHUNK_SET_SQL, (len(files), total_chunks, request.chunk_set))
 
     return IngestStats(documents=len(files), chunks=total_chunks, words=total_words)
 

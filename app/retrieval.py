@@ -40,11 +40,32 @@ LIMIT %s
 EMBEDDERS_SQL = "SELECT DISTINCT embedder FROM chunks WHERE chunk_set = %s ORDER BY embedder"
 
 
-class EmbedderMismatchError(ValueError):
-    """The stored vectors and the current embedder do not match.
+CHUNK_SET_SQL = "SELECT completed_at FROM chunk_sets WHERE name = %s"
 
-    The message holds only the chunk set name and embedder ids, so it is safe to print.
+
+class ChunkSetNotReadyError(ValueError):
+    """This chunk set cannot be searched right now. Retrying will not help: re-run ingest.
+
+    The messages of this class and its children hold only a chunk set name and embedder ids,
+    so they are safe to print.
     """
+
+
+class EmbedderMismatchError(ChunkSetNotReadyError):
+    """The stored vectors and the current embedder do not match."""
+
+
+class ChunkSetIncompleteError(ChunkSetNotReadyError):
+    """The last ingest of this chunk set did not finish (or it was never ingested)."""
+
+
+def _require_complete(conn, chunk_set: str) -> None:
+    """Refuse a chunk set whose last ingest did not finish. Runs on the caller's connection."""
+    row = conn.execute(CHUNK_SET_SQL, (chunk_set,)).fetchone()
+    if row is None or row[0] is None:
+        raise ChunkSetIncompleteError(
+            f"Chunk set {chunk_set} is incomplete (last ingest did not finish). Re-run ingest."
+        )
 
 
 class SearchRequest(BaseModel):
@@ -92,8 +113,10 @@ def search(
     reader_url = str(get_settings().reader_database_url)
     with connect(reader_url) as conn:
         register_vector(conn)
-        # Vectors from two different embedders are not comparable, so check first, on the
-        # same connection as the search. If the check fails we raise and never search.
+        # Two guards, on the same connection as the search. If either fails we raise and
+        # never search. First: the last ingest of this set must have finished. Second:
+        # vectors from two different embedders are not comparable, so they must not be mixed.
+        _require_complete(conn, request.chunk_set)
         stored = [r[0] for r in conn.execute(EMBEDDERS_SQL, (request.chunk_set,)).fetchall()]
         if not stored:
             return []
@@ -201,13 +224,15 @@ def read_section_chunks(
     """Return every chunk of one section (exact heading match) in order, capped in words.
 
     Uses the READER account only. No embedder check here: this reads by name and never
-    compares vectors, so a mixed-embedder chunk set cannot give wrong answers.
+    compares vectors, so a mixed-embedder chunk set cannot give wrong answers. It does refuse
+    a chunk set whose ingest did not finish, because that set may be missing whole pages.
     """
     request = SectionRequest(
         doc_slug=doc_slug, chunk_set=chunk_set, heading=heading, max_words=max_words
     )
     reader_url = str(get_settings().reader_database_url)
     with connect(reader_url) as conn:
+        _require_complete(conn, request.chunk_set)
         rows = conn.execute(
             SECTION_SQL, (request.doc_slug, request.chunk_set, request.heading)
         ).fetchall()

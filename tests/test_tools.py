@@ -350,6 +350,15 @@ class _OtherEmbedder(HashEmbedder):
 
 
 @pytest.mark.db
+def test_incomplete_chunk_set_raises_fatal_tool_error(owner_url):
+    ctx = ToolContext(chunk_set="test_never_ingested", top_k=3, embedder=HashEmbedder())
+    with pytest.raises(FatalToolError) as info:
+        run_tool("search_docs", {"query": "cors"}, ctx)
+    assert "is incomplete" in str(info.value)
+    assert "Re-run ingest" in str(info.value)
+
+
+@pytest.mark.db
 def test_embedder_mismatch_raises_fatal_tool_error(test_chunk_set):
     ctx = ToolContext(chunk_set=test_chunk_set, top_k=3, embedder=_OtherEmbedder())
     with pytest.raises(FatalToolError) as info:

@@ -19,6 +19,7 @@ from app.ingest import (
     prepare_document,
     slug_for,
 )
+from app.retrieval import ChunkSetIncompleteError, read_section_chunks, search
 
 APP_DIR = Path(ingest.__file__).parent
 
@@ -324,9 +325,12 @@ def test_failure_on_second_document_keeps_first_document(tmp_path):
                 "SELECT DISTINCT embedder FROM chunks WHERE chunk_set = %s", (chunk_set,)
             ).fetchall()
         assert ids == [("fail-on-second-768",)]
+        # The failed run must not look finished.
+        assert _completed_at(owner_url, chunk_set) is None
     finally:
         with db.connect(owner_url) as conn:
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (chunk_set,))
+            conn.execute("DELETE FROM chunk_sets WHERE name = %s", (chunk_set,))
             conn.execute("DELETE FROM documents WHERE slug = ANY(%s)", ([slug_one, slug_two],))
             conn.commit()
 
@@ -350,3 +354,91 @@ def test_main_embedding_error_prints_full_message(monkeypatch, tmp_path, capsys)
     assert code == 1
     assert out.err == f"Error: {message}\n"
     assert "Traceback" not in out.err + out.out
+
+
+def _completed_at(owner_url, chunk_set):
+    """completed_at of the chunk_sets row. Fails the test if there is no row at all."""
+    with db.connect(owner_url) as conn:
+        row = conn.execute(
+            "SELECT completed_at FROM chunk_sets WHERE name = %s", (chunk_set,)
+        ).fetchone()
+    assert row is not None, "ingest should have created a chunk_sets row"
+    return row[0]
+
+
+class _FailOnDocumentEmbedder(HashEmbedder):
+    """Hash vectors, but the Nth call (one call per document) raises an EmbeddingError."""
+
+    def __init__(self, fail_on_call):
+        super().__init__()
+        self._fail_on_call = fail_on_call
+        self._calls = 0
+
+    def embed_documents(self, texts):
+        self._calls += 1
+        if self._calls == self._fail_on_call:
+            raise EmbeddingError("test: embedding service down")
+        return super().embed_documents(texts)
+
+
+@pytest.mark.db
+def test_interrupted_ingest_is_incomplete_and_a_full_rerun_makes_it_searchable(tmp_path, owner_url):
+    tag = secrets.token_hex(4)
+    chunk_set = f"test_{tag}"
+    slugs = [f"zz-test-{tag}-{letter}" for letter in "abcd"]
+    _make_corpus(
+        tmp_path,
+        {
+            f"corpus/fastapi/{slug}.md": f"# Page {slug}\n\n## Part\n\nzebra{i} words here.\n"
+            for i, slug in enumerate(slugs)
+        },
+    )
+    corpus = {"corpus_root": tmp_path}
+    try:
+        # The embedder fails on document 3, after documents 1 and 2 were saved.
+        with pytest.raises(EmbeddingError):
+            ingest.ingest_corpus(
+                chunk_set, 600, 60, _FailOnDocumentEmbedder(3), owner_url, **corpus
+            )
+        assert _completed_at(owner_url, chunk_set) is None
+        with db.connect(owner_url) as conn:
+            saved = conn.execute(
+                "SELECT count(*) FROM chunks WHERE chunk_set = %s", (chunk_set,)
+            ).fetchone()[0]
+        assert saved >= 2  # the half-built data is there, but search must not use it
+        with pytest.raises(ChunkSetIncompleteError) as info:
+            search("zebra0 words", chunk_set, 3, HashEmbedder())
+        assert str(info.value) == (
+            f"Chunk set {chunk_set} is incomplete (last ingest did not finish). Re-run ingest."
+        )
+        with pytest.raises(ChunkSetIncompleteError):
+            read_section_chunks(slugs[0], chunk_set, "Part")
+
+        # A full re-run finishes the set and makes it searchable.
+        stats = ingest.ingest_corpus(chunk_set, 600, 60, HashEmbedder(), owner_url, **corpus)
+        assert _completed_at(owner_url, chunk_set) is not None
+        with db.connect(owner_url) as conn:
+            counts = conn.execute(
+                "SELECT doc_count, chunk_count FROM chunk_sets WHERE name = %s", (chunk_set,)
+            ).fetchone()
+        assert counts == (4, stats.chunks)
+        assert search("zebra0 words", chunk_set, 3, HashEmbedder())
+        assert read_section_chunks(slugs[0], chunk_set, "Part")
+
+        # Starting a new run clears "finished" again, so a failing re-run is refused again.
+        with pytest.raises(EmbeddingError):
+            ingest.ingest_corpus(
+                chunk_set, 600, 60, _FailOnDocumentEmbedder(2), owner_url, **corpus
+            )
+        assert _completed_at(owner_url, chunk_set) is None
+        with pytest.raises(ChunkSetIncompleteError):
+            search("zebra0 words", chunk_set, 3, HashEmbedder())
+
+        ingest.ingest_corpus(chunk_set, 600, 60, HashEmbedder(), owner_url, **corpus)
+        assert search("zebra0 words", chunk_set, 3, HashEmbedder())
+    finally:
+        with db.connect(owner_url) as conn:
+            conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (chunk_set,))
+            conn.execute("DELETE FROM chunk_sets WHERE name = %s", (chunk_set,))
+            conn.execute("DELETE FROM documents WHERE slug = ANY(%s)", (slugs,))
+            conn.commit()

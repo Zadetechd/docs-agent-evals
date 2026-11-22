@@ -17,7 +17,12 @@ from app import db
 from app.config import get_settings
 from app.embeddings import HashEmbedder
 from app.ingest import ingest_corpus
-from app.retrieval import EmbedderMismatchError, search
+from app.retrieval import (
+    ChunkSetIncompleteError,
+    ChunkSetNotReadyError,
+    EmbedderMismatchError,
+    search,
+)
 
 pytestmark = pytest.mark.db
 
@@ -47,6 +52,7 @@ def chunk_set(owner_url):
         # Runs even when a test or the ingest failed. Only our own test set is removed.
         with db.connect(owner_url) as conn:
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (name,))
+            conn.execute("DELETE FROM chunk_sets WHERE name = %s", (name,))
             conn.commit()
 
 
@@ -152,12 +158,38 @@ def test_search_refuses_a_chunk_set_with_mixed_embedders(owner_url):
     finally:
         with db.connect(owner_url) as conn:
             conn.execute("DELETE FROM chunks WHERE chunk_set = %s", (name,))
+            conn.execute("DELETE FROM chunk_sets WHERE name = %s", (name,))
             conn.commit()
 
 
-def test_unknown_chunk_set_returns_empty(owner_url):
+def test_unknown_chunk_set_is_refused_as_incomplete(owner_url):
     unused = f"test_unused_{secrets.token_hex(4)}"
-    assert search("cors", unused, 5, HashEmbedder()) == []
+    with pytest.raises(ChunkSetIncompleteError) as info:
+        search("cors", unused, 5, HashEmbedder())
+    assert str(info.value) == (
+        f"Chunk set {unused} is incomplete (last ingest did not finish). Re-run ingest."
+    )
+
+
+def test_completed_chunk_set_has_a_finished_row_with_counts(chunk_set, owner_url):
+    with db.connect(owner_url) as conn:
+        row = conn.execute(
+            "SELECT embedder, doc_count, chunk_count, started_at, completed_at "
+            "FROM chunk_sets WHERE name = %s",
+            (chunk_set,),
+        ).fetchone()
+    embedder, doc_count, chunk_count, started_at, completed_at = row
+    assert embedder == "hash-768"
+    assert doc_count > 0
+    assert chunk_count == _count(owner_url, chunk_set)
+    assert completed_at is not None
+    assert completed_at >= started_at
+
+
+def test_incomplete_error_is_a_not_ready_error():
+    # The agent tools and the search command catch the shared base class.
+    assert issubclass(ChunkSetIncompleteError, ChunkSetNotReadyError)
+    assert issubclass(EmbedderMismatchError, ChunkSetNotReadyError)
 
 
 def test_search_query_is_parameterised(chunk_set, owner_url):
