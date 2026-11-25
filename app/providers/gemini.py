@@ -21,6 +21,11 @@ from app.providers.base import (
 # Gemini's status word, like RESOURCE_EXHAUSTED or INVALID_ARGUMENT.
 _STATUS_WORD = re.compile(r"^[A-Z_]{1,40}$")
 
+# Google documents that these models accept a temperature but ignore it, and that later
+# model generations will reject it (checked 2026-11-25):
+# https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6
+MODELS_IGNORING_TEMPERATURE = frozenset({"gemini-3.5-flash-lite", "gemini-3.6-flash"})
+
 # Answer for a function call the agent chose not to run (it runs one call per step).
 _NOT_RUN = "Not run: only one tool call is run per step. Call it again if you still need it."
 
@@ -45,8 +50,11 @@ class GeminiProvider:
         model: str,
         client: Any = None,
         timeout_seconds: int = 60,
+        temperature: float | None = None,
     ) -> None:
         self.model = model
+        # None means "send nothing", so the model uses its own default.
+        self._temperature = temperature
         self._timeout_ms = int(timeout_seconds * _MS_PER_SECOND)
         key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
         # Kept only to blank it out of error messages. It is never logged or returned.
@@ -161,6 +169,8 @@ class GeminiProvider:
             "automatic_function_calling": {"disable": True},
             "http_options": {"timeout": self._timeout_ms},
         }
+        if self._temperature is not None:
+            config["temperature"] = self._temperature
         try:
             response = self._client.models.generate_content(
                 model=self.model, contents=self._contents(messages), config=config

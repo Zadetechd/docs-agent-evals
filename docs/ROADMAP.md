@@ -206,7 +206,8 @@ every question it got wrong.
     goes on
   - writes `reports/<YYYYMMDD-HHMM>_<label>/` (mock runs go to `reports/_mock/`, which is
     git-ignored):
-    - `config.json`: provider, model, embedder, chunk set, top_k, max steps, prompt version,
+    - `config.json`: provider, model, temperature (the setting, whether it was sent and a
+      note), embedder, chunk set, top_k, max steps, prompt version,
       git commit, dirty flag, corpus and questions.yaml fingerprints, start and end time
     - `results.jsonl`: one line per question with checks, diagnostics and the full result
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and

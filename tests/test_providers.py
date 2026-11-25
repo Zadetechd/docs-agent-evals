@@ -146,6 +146,42 @@ def test_gemini_request_has_system_tools_timeout_and_no_auto_calling():
         gtypes.Content.model_validate(c)
 
 
+@pytest.mark.parametrize("value", [0.0, 0.7])
+def test_gemini_sends_the_temperature(value):
+    client = FakeGeminiClient(gemini_response([gtypes.Part(text="ok")]))
+    GeminiProvider(FAKE_KEY, "m", client=client, temperature=value).next_step("s", MESSAGES, TOOLS)
+    config = client.models.calls[0]["config"]
+    assert config["temperature"] == value
+    assert gtypes.GenerateContentConfig.model_validate(config).temperature == value
+
+
+def test_gemini_without_a_temperature_sends_none():
+    client = FakeGeminiClient(gemini_response([gtypes.Part(text="ok")]))
+    GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    assert "temperature" not in client.models.calls[0]["config"]
+
+
+def test_get_provider_passes_the_gemini_temperature(monkeypatch):
+    seen = {}
+
+    def fake_init(self, api_key, model, client=None, timeout_seconds=60, temperature=None):
+        seen["temperature"] = temperature
+
+    monkeypatch.setattr(GeminiProvider, "__init__", fake_init)
+    get_provider(
+        make_settings(llm_provider="gemini", gemini_api_key=FAKE_KEY, gemini_temperature=0.3)
+    )
+    assert seen["temperature"] == 0.3
+
+
+def test_claude_never_sends_a_temperature():
+    # The API version this SDK sends rejects the field, even through extra_body.
+    client = FakeClaudeClient(claude_response([TextBlock(text="ok", type="text")]))
+    ClaudeProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    call = client.messages.calls[0]
+    assert "temperature" not in call and "extra_body" not in call
+
+
 def test_gemini_error_is_generic():
     client = FakeGeminiClient(error=RuntimeError(SECRET_ERROR_TEXT))
     with pytest.raises(ProviderError) as info:
@@ -271,8 +307,9 @@ def test_get_provider_mock():
 def test_get_provider_gemini_and_claude(monkeypatch):
     seen = {}
 
-    def fake_gemini_init(self, api_key, model, client=None, timeout_seconds=60):
+    def fake_gemini_init(self, api_key, model, client=None, timeout_seconds=60, temperature=None):
         seen["gemini"] = (api_key, model)
+        seen["gemini_temperature"] = temperature
         self.model = model
 
     def fake_claude_init(self, api_key, model, client=None, timeout_seconds=60):

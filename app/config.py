@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-haiku-5-5"
+    # How random the model's word choice is. Lower is more repeatable, not perfectly so.
+    # Some models ignore or reject this: see temperature_report in app/providers.
+    gemini_temperature: float = Field(default=0.0, ge=0, le=2)
+    claude_temperature: float = Field(default=0.0, ge=0, le=2)
 
     # Embeddings
     embedding_provider: Literal["hash", "gemini"] = "hash"

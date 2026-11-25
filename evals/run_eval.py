@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agent import PROMPT_VERSION, AgentTrace, run_agent_with_trace
-from app.providers import get_provider
+from app.providers import get_provider, temperature_report
 from app.schemas import AgentResult
 from evals.dataset import (
     DEFAULT_CORPUS_DIR,
@@ -395,6 +395,7 @@ def run_eval(
         "mock": mock,
         "provider": settings.llm_provider,
         "model": model,
+        **temperature_report(settings),
         "embedder": embedder,
         "chunk_set": chunk_set,
         "top_k": settings.top_k,

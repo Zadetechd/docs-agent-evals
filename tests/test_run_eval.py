@@ -142,6 +142,42 @@ def test_config_has_the_required_fields(tmp_path, files):
     assert len(config["corpus_fingerprint"]) == 64
 
 
+@pytest.mark.parametrize(
+    "overrides, setting, sent, note",
+    [
+        ({"llm_provider": "mock"}, None, False, "mock provider"),
+        ({"llm_provider": "gemini", "gemini_api_key": "not-a-real-key"}, 0.0, True, "ignores it"),
+        (
+            {
+                "llm_provider": "gemini",
+                "gemini_api_key": "not-a-real-key",
+                "gemini_model": "some-other-model",
+                "gemini_temperature": 0.4,
+            },
+            0.4,
+            True,
+            "not perfectly repeatable",
+        ),
+        (
+            {
+                "llm_provider": "claude",
+                "anthropic_api_key": "not-a-real-key",
+                "claude_temperature": 0.2,
+            },
+            0.2,
+            False,
+            "Not sent",
+        ),
+    ],
+)
+def test_config_records_the_temperature_honestly(tmp_path, files, overrides, setting, sent, note):
+    run_dir = run(tmp_path, files, settings=make_settings(**overrides))
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    assert config["temperature_setting"] == setting
+    assert config["temperature_sent"] is sent
+    assert note in config["temperature_note"]
+
+
 def test_summary_numbers_and_markdown(tmp_path, files):
     run_dir = run(tmp_path, files)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))

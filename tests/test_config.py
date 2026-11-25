@@ -82,3 +82,21 @@ def test_embed_pacing_out_of_range_is_rejected(overrides):
 def test_embed_pacing_limits_are_allowed():
     assert make_settings(embed_batch_size=1, embed_delay_seconds=0).embed_batch_size == 1
     assert make_settings(embed_batch_size=100, embed_delay_seconds=60).embed_delay_seconds == 60
+
+
+def test_temperature_defaults_to_zero(settings):
+    assert settings.gemini_temperature == 0.0
+    assert settings.claude_temperature == 0.0
+
+
+@pytest.mark.parametrize("name", ["gemini_temperature", "claude_temperature"])
+@pytest.mark.parametrize("bad", [-0.1, 2.1, "warm", float("nan")])
+def test_temperature_out_of_range_is_rejected(name, bad):
+    with pytest.raises(ValidationError, match=name):
+        make_settings(**{name: bad})
+
+
+@pytest.mark.parametrize("name", ["gemini_temperature", "claude_temperature"])
+def test_temperature_limits_are_allowed(name):
+    assert getattr(make_settings(**{name: 0}), name) == 0
+    assert getattr(make_settings(**{name: 2}), name) == 2
