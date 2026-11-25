@@ -201,8 +201,9 @@ every question it got wrong.
 - `evals/run_eval.py`: `python -m evals.run_eval --chunk-set g600 --label A_w600`
   - refuses to run while any question is `reviewed: false`
   - `--only L01,T02` for quick tries, `--delay-seconds` (default 2) between questions
-  - HTTP 429 or 503 provider errors are retried twice (waits of 10s then 30s) and the retry
-    count is recorded; a question that crashes is recorded as a failure and the run goes on
+  - HTTP 429, 500, 503 or 504 provider errors are retried twice (waits of 10s then 30s) and
+    the retry count is recorded; a question that crashes is recorded as a failure and the run
+    goes on
   - writes `reports/<YYYYMMDD-HHMM>_<label>/` (mock runs go to `reports/_mock/`, which is
     git-ignored):
     - `config.json`: provider, model, embedder, chunk set, top_k, max steps, prompt version,

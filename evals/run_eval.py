@@ -43,9 +43,12 @@ REPORTS_DIR = REPO_ROOT / "reports"
 MOCK_BANNER = "MOCK RUN, NOT A REAL RESULT"
 TYPES = ("lookup", "multi_step", "unanswerable", "trick")
 
-# Waits before retry 1 and retry 2 when the provider says "slow down" or "busy".
+# Waits before retry 1 and retry 2 when the provider has a passing problem: "slow down"
+# (429), an internal error (500), "busy" (503) or a deadline that ran out (504).
 RETRY_WAITS = (10, 30)
-_RETRYABLE = re.compile(r"\b(429|503)\b")
+# Only the code at the start of the reason counts. A number inside Google's message, such
+# as "at most 500 characters", must not cause a retry.
+_RETRYABLE = re.compile(r"\(HTTP (429|500|503|504)\b")
 PREVIEW_CHARS = 300
 
 AgentFn = Callable[[str, Any, str], tuple[AgentResult, AgentTrace]]
@@ -110,12 +113,12 @@ def ask_with_retries(
     agent_fn: AgentFn,
     sleep: Callable[[float], None],
 ) -> tuple[AgentResult, AgentTrace, int]:
-    """Run one question. On HTTP 429 or 503, wait and try again (at most twice)."""
+    """Run one question. On HTTP 429, 500, 503 or 504, wait and retry (at most twice)."""
     retries = 0
     while True:
         result, trace = agent_fn(question.question, settings, chunk_set)
         if retries < len(RETRY_WAITS) and _is_retryable(result):
-            print(f"  {question.id}: provider busy, waiting {RETRY_WAITS[retries]}s then retrying")
+            print(f"  {question.id}: provider error, waiting {RETRY_WAITS[retries]}s then retrying")
             sleep(RETRY_WAITS[retries])
             retries += 1
             continue

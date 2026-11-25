@@ -235,7 +235,7 @@ def test_429_is_retried_with_waits_and_the_count_is_recorded(tmp_path, files):
     def flaky(question, settings, chunk_set):
         calls.append(1)
         if len(calls) < 3:
-            return provider_error("Gemini API error (HTTP code 429 RESOURCE_EXHAUSTED)"), None
+            return provider_error("Gemini API error (HTTP 429 RESOURCE_EXHAUSTED)"), None
         return make_result(), AgentTrace()
 
     waits = []
@@ -248,7 +248,7 @@ def test_429_is_retried_with_waits_and_the_count_is_recorded(tmp_path, files):
 
 def test_retry_stops_after_two_and_the_failure_is_kept(tmp_path, files):
     def always_busy(question, settings, chunk_set):
-        return provider_error("Gemini API error (HTTP code 503 UNAVAILABLE)"), AgentTrace()
+        return provider_error("Gemini API error (HTTP 503 UNAVAILABLE)"), AgentTrace()
 
     run_dir = run(tmp_path, files, agent_fn=always_busy, qs=questions()[:1])
     row = read_rows(run_dir)[0]
@@ -257,12 +257,40 @@ def test_retry_stops_after_two_and_the_failure_is_kept(tmp_path, files):
     assert row["cause_suggested"] == "provider_error"
 
 
-def test_other_provider_errors_are_not_retried(tmp_path, files):
+@pytest.mark.parametrize(
+    "status", ["429 RESOURCE_EXHAUSTED", "500 INTERNAL", "503 UNAVAILABLE", "504 DEADLINE_EXCEEDED"]
+)
+def test_each_passing_error_is_retried_and_can_recover(tmp_path, files, status):
+    calls = []
+
+    def once_busy(question, settings, chunk_set):
+        calls.append(1)
+        if len(calls) == 1:
+            return provider_error(f"Gemini API error (HTTP {status}): try later."), AgentTrace()
+        return make_result(), AgentTrace()
+
+    waits = []
+    run_dir = run(tmp_path, files, agent_fn=once_busy, qs=questions()[:1], sleep=waits.append)
+    assert waits == [10]
+    row = read_rows(run_dir)[0]
+    assert row["retries"] == 1 and row["passed"] is True
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT)",
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT): use at most 500 characters.",
+        "Gemini API error (HTTP 501 NOT_IMPLEMENTED)",
+        "Gemini request failed (ReadTimeout).",
+    ],
+)
+def test_other_provider_errors_are_not_retried(tmp_path, files, error):
     calls = []
 
     def bad_request(question, settings, chunk_set):
         calls.append(1)
-        return provider_error("Gemini API error (HTTP code 400 INVALID_ARGUMENT)"), AgentTrace()
+        return provider_error(error), AgentTrace()
 
     run_dir = run(tmp_path, files, agent_fn=bad_request, qs=questions()[:1])
     assert len(calls) == 1
