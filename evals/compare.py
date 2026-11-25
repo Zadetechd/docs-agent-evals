@@ -13,7 +13,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from evals.run_eval import MOCK_BANNER, TYPES
+from evals.run_eval import (
+    MOCK_BANNER,
+    TYPES,
+    format_rate,
+    format_rate_excluding,
+    is_provider_error,
+    rate_excluding_provider_errors,
+)
 
 
 class CompareError(ValueError):
@@ -56,12 +63,6 @@ def check_comparable(a: dict[str, Any], b: dict[str, Any]) -> None:
             )
 
 
-def _rate(entry: dict[str, Any]) -> str:
-    if not entry["total"]:
-        return "n/a"
-    return f"{entry['passed']}/{entry['total']} ({entry['pass_rate'] * 100:.0f}%)"
-
-
 def _rate_change(a: dict[str, Any], b: dict[str, Any]) -> str:
     if not a["total"] or not b["total"]:
         return "n/a"
@@ -91,15 +92,21 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     lines: list[str] = []
     if sa.get("mock") or sb.get("mock"):
         lines += [MOCK_BANNER, ""]
+    # Worked out from the rows, so reports written before this row existed still compare.
+    xa = rate_excluding_provider_errors(list(a["rows"].values()))
+    xb = rate_excluding_provider_errors(list(b["rows"].values()))
     lines += [
         f"| | A: {label_a} | B: {label_b} | change |",
         "|---|---|---|---|",
-        f"| overall | {_rate(sa['overall'])} | {_rate(sb['overall'])} | "
+        f"| overall | {format_rate(sa['overall'])} | {format_rate(sb['overall'])} | "
         f"{_rate_change(sa['overall'], sb['overall'])} |",
+        f"| overall excluding provider errors | {format_rate_excluding(xa)} | "
+        f"{format_rate_excluding(xb)} | {_rate_change(xa, xb)} |",
     ]
     for t in TYPES:
         ea, eb = sa["by_type"][t], sb["by_type"][t]
-        lines.append(f"| {t} | {_rate(ea)} | {_rate(eb)} | {_rate_change(ea, eb)} |")
+        change = _rate_change(ea, eb)
+        lines.append(f"| {t} | {format_rate(ea)} | {format_rate(eb)} | {change} |")
     la, lb = sa["avg_latency_ms"], sb["avg_latency_ms"]
     lines.append(
         f"| avg latency | {_plain(la, ' ms')} | {_plain(lb, ' ms')} | {_diff(la, lb)} ms |"
@@ -113,6 +120,9 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     lines += ["", "Average tokens are input + output + thinking.", ""]
     lines.append("Pass to fail (B is worse): " + (", ".join(broke) or "none"))
     lines.append("Fail to pass (B is better): " + (", ".join(fixed) or "none"))
+    for name, report in (("A", a), ("B", b)):
+        errors = sorted(i for i, row in report["rows"].items() if is_provider_error(row))
+        lines.append(f"Provider errors in {name}: " + (", ".join(errors) or "none"))
     only = sorted(set(a["rows"]) ^ set(b["rows"]))
     if only:
         lines.append("Not in both runs, so not compared: " + ", ".join(only))

@@ -216,25 +216,39 @@ def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
+def rate(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    passed = sum(r["passed"] for r in rows)
+    return {
+        "passed": passed,
+        "total": len(rows),
+        "pass_rate": passed / len(rows) if rows else None,
+    }
+
+
+def is_provider_error(row: dict[str, Any]) -> bool:
+    """True when the run ended with failed_provider_error, so no answer was there to mark."""
+    return row["result"] is not None and row["result"]["status"] == "failed_provider_error"
+
+
+def rate_excluding_provider_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The pass rate without provider errors, always with the number left out."""
+    kept = [r for r in rows if not is_provider_error(r)]
+    return {**rate(kept), "excluded": len(rows) - len(kept)}
+
+
 def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     results = [r["result"] for r in rows if r["result"] is not None]
     costs = [r["est_cost_usd"] for r in results]
     # One missing price makes the average meaningless, so then we say "unknown".
     avg_cost = _mean(costs) if results and all(c is not None for c in costs) else None
 
-    def rate(subset: list[dict[str, Any]]) -> dict[str, Any]:
-        passed = sum(r["passed"] for r in subset)
-        return {
-            "passed": passed,
-            "total": len(subset),
-            "pass_rate": passed / len(subset) if subset else None,
-        }
-
     tricks = [r for r in rows if r["type"] == "trick"]
     return {
         "mock": mock,
         "overall": rate(rows),
         "by_type": {t: rate([r for r in rows if r["type"] == t]) for t in TYPES},
+        "excluding_provider_errors": rate_excluding_provider_errors(rows),
+        "provider_error_ids": [r["id"] for r in rows if is_provider_error(r)],
         "avg_latency_ms": _mean([r["latency_ms"] for r in results]),
         "avg_input_tokens": _mean([r["input_tokens"] for r in results]),
         "avg_output_tokens": _mean([r["output_tokens"] for r in results]),
@@ -250,10 +264,14 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     }
 
 
-def _pct(entry: dict[str, Any]) -> str:
+def format_rate(entry: dict[str, Any]) -> str:
     if not entry["total"]:
         return "n/a"
     return f"{entry['passed']}/{entry['total']} ({entry['pass_rate'] * 100:.0f}%)"
+
+
+def format_rate_excluding(entry: dict[str, Any]) -> str:
+    return f"{format_rate(entry)}, {entry['excluded']} excluded"
 
 
 def _num(value: float | None, digits: int = 0) -> str:
@@ -275,9 +293,19 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "",
         "| Group | Passed |",
         "|---|---|",
-        f"| Overall | {_pct(summary['overall'])} |",
+        f"| Overall | {format_rate(summary['overall'])} |",
     ]
-    lines += [f"| {t} | {_pct(summary['by_type'][t])} |" for t in TYPES]
+    lines += [f"| {t} | {format_rate(summary['by_type'][t])} |" for t in TYPES]
+    lines += [
+        "",
+        "## Pass rate excluding provider errors",
+        "",
+        f"- Overall: {format_rate_excluding(summary['excluding_provider_errors'])}",
+        "",
+        "## Provider errors",
+        "",
+    ]
+    lines += [f"- {i}" for i in summary["provider_error_ids"]] or ["- none"]
     cost = summary["avg_cost_usd"]
     lines += [
         "",

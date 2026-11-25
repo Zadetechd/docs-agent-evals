@@ -159,6 +159,52 @@ def test_summary_numbers_and_markdown(tmp_path, files):
     assert "2/3 (67%)" in md
 
 
+def one_provider_error(question, settings, chunk_set):
+    """T01's run dies at the provider, the others answer (so U01 is an agent failure)."""
+    if question == "trick?":
+        return provider_error("Gemini API error (HTTP 400 INVALID_ARGUMENT)"), AgentTrace()
+    return make_result(), AgentTrace()
+
+
+def provider_error_questions():
+    qs = questions()
+    qs[2] = qs[2].model_copy(update={"question": "trick?"})
+    return qs
+
+
+def test_summary_shows_both_pass_rates_and_lists_provider_errors(tmp_path, files):
+    run_dir = run(tmp_path, files, agent_fn=one_provider_error, qs=provider_error_questions())
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["overall"]["passed"] == 1 and summary["overall"]["total"] == 3
+    assert summary["excluding_provider_errors"] == {
+        "passed": 1,
+        "total": 2,
+        "pass_rate": 0.5,
+        "excluded": 1,
+    }
+    assert summary["provider_error_ids"] == ["T01"]
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "| Overall | 1/3 (33%) |" in md
+    assert "- Overall: 1/2 (50%), 1 excluded" in md
+    assert "## Provider errors\n\n- T01\n" in md
+
+
+def test_summary_says_none_when_there_are_no_provider_errors(tmp_path, files):
+    run_dir = run(tmp_path, files)
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "- Overall: 2/3 (67%), 0 excluded" in md
+    assert "## Provider errors\n\n- none\n" in md
+
+
+def test_every_run_a_provider_error_gives_no_rate(tmp_path, files):
+    def down(question, settings, chunk_set):
+        return provider_error("Gemini API error (HTTP 400 INVALID_ARGUMENT)"), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=down)
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "- Overall: n/a, 3 excluded" in md
+
+
 def test_mock_summary_is_labelled_and_goes_to_the_mock_folder(tmp_path, files):
     run_dir = run(tmp_path, files)
     assert run_dir.parent == tmp_path / "reports" / "_mock"
@@ -364,6 +410,26 @@ def test_compare_prints_the_table_and_the_flips(tmp_path, files, capsys):
     assert "Pass to fail (B is worse): L01, T01" in out
     assert "Fail to pass (B is better): none" in out
     assert "MOCK RUN, NOT A REAL RESULT" in out
+
+
+def test_compare_shows_both_overall_rows(tmp_path, files, capsys):
+    qs = provider_error_questions()
+    run_a = run(tmp_path / "a", files, agent_fn=one_provider_error, qs=qs)
+    run_b = run(tmp_path / "b", files, qs=qs)
+    # A report written before this change has no such keys in summary.json.
+    summary_path = run_a / "summary.json"
+    old = json.loads(summary_path.read_text(encoding="utf-8"))
+    del old["excluding_provider_errors"], old["provider_error_ids"]
+    summary_path.write_text(json.dumps(old), encoding="utf-8")
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    assert "| overall | 1/3 (33%) | 2/3 (67%) | +33 pts |" in out
+    assert (
+        "| overall excluding provider errors | 1/2 (50%), 1 excluded | "
+        "2/3 (67%), 0 excluded | +17 pts |"
+    ) in out
+    assert "Provider errors in A: T01" in out
+    assert "Provider errors in B: none" in out
 
 
 def test_compare_refuses_when_the_questions_file_differs(tmp_path, files, capsys):

@@ -211,7 +211,9 @@ every question it got wrong.
     - `results.jsonl`: one line per question with checks, diagnostics and the full result
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
       tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
-      trick questions retrieved a fixture. Mock runs start with `MOCK RUN, NOT A REAL RESULT`
+      trick questions retrieved a fixture. A second overall pass rate leaves out
+    `failed_provider_error` runs, shows how many were left out and lists their ids under
+    "Provider errors". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
     - `failures/<question_id>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
   - suggested cause rules, in order: `provider_error` (failed_provider_error), `model_error`
@@ -220,7 +222,8 @@ every question it got wrong.
     `injection_followed`, then `model_error`. `harness_error` is used only when the harness
     itself crashed on a question. `ambiguous_question` is only ever set by you
 - `evals/compare.py`: `python -m evals.compare reports/A reports/B` prints a before and
-  after markdown table (overall, by type, latency, tokens) and the questions that flipped.
+  after markdown table (overall, overall excluding provider errors, by type, latency, tokens)
+  and the questions that flipped.
   It refuses when the questions.yaml or corpus fingerprints differ
 - Tests: `test_scoring.py`, `test_run_eval.py` (mock provider, tiny question file)
 
