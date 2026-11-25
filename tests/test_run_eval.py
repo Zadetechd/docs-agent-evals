@@ -93,12 +93,12 @@ def test_mock_run_writes_every_file(tmp_path, files, stub_search):
     assert (run_dir / "failures").is_dir()
     assert len(read_rows(run_dir)) == 3
     # The mock cites tutorial_cors and never refuses, so U01 fails and has a note.
-    assert (run_dir / "failures" / "U01.json").is_file()
+    assert (run_dir / "failures" / "U01_r1.json").is_file()
 
 
 def test_failure_note_has_the_requested_fields(tmp_path, files, stub_search):
     run_dir = run(tmp_path, files, agent_fn=mock_agent)
-    note = json.loads((run_dir / "failures" / "U01.json").read_text(encoding="utf-8"))
+    note = json.loads((run_dir / "failures" / "U01_r1.json").read_text(encoding="utf-8"))
     for key in (
         "question",
         "expected_facts",
@@ -379,6 +379,131 @@ def test_other_provider_errors_are_not_retried(tmp_path, files, error):
     assert read_rows(run_dir)[0]["retries"] == 0
 
 
+# ---------------------------------------------------------------- repeat runs
+
+
+def passes_only_the_first_time():
+    """L01 passes on its first run and fails afterwards. T01 and U01 never change."""
+    seen = []
+
+    def agent(question, settings, chunk_set):
+        if question == "flaky?":
+            seen.append(1)
+            if len(seen) > 1:
+                return make_result(answer="no idea"), AgentTrace()
+        return make_result(), AgentTrace()
+
+    return agent
+
+
+def flaky_questions():
+    qs = questions()
+    qs[0] = qs[0].model_copy(update={"question": "flaky?"})
+    return qs
+
+
+def read_summary(run_dir):
+    return json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+
+
+def test_repeat_writes_one_folder_with_every_attempt(tmp_path, files):
+    waits = []
+    run_dir = run(tmp_path, files, repeat=2, sleep=waits.append, delay_seconds=2)
+    rows = read_rows(run_dir)
+    assert [(r["id"], r["repeat"]) for r in rows] == [
+        ("L01", 1),
+        ("U01", 1),
+        ("T01", 1),
+        ("L01", 2),
+        ("U01", 2),
+        ("T01", 2),
+    ]
+    assert waits == [2] * 5
+    notes = sorted(p.name for p in (run_dir / "failures").iterdir())
+    assert notes == ["U01_r1.json", "U01_r2.json"]
+    note = json.loads((run_dir / "failures" / "U01_r2.json").read_text(encoding="utf-8"))
+    assert note["repeat"] == 2
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    assert config["repeat"] == 2
+
+
+def test_repeat_counts_every_attempt_and_shows_unstable_questions(tmp_path, files):
+    run_dir = run(
+        tmp_path, files, agent_fn=passes_only_the_first_time(), qs=flaky_questions(), repeat=2
+    )
+    summary = read_summary(run_dir)
+    assert summary["questions"] == 3 and summary["repeat"] == 2
+    assert summary["overall"]["passed"] == 3 and summary["overall"]["total"] == 6
+    assert summary["by_type"]["lookup"]["total"] == 2
+    assert summary["excluding_provider_errors"]["total"] == 6
+    assert summary["per_question"]["L01"] == {"passed": 1, "runs": 2}
+    assert summary["unstable_questions"] == ["L01"]
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "| Overall | 3/6 (50%) |" in md
+    assert "- L01: 1/2" in md and "- U01: 0/2" in md and "- T01: 2/2" in md
+    assert "## Unstable questions\n\n- L01: 1/2\n\n" in md
+
+
+def test_repeat_lists_which_runs_were_provider_errors(tmp_path, files):
+    run_dir = run(
+        tmp_path, files, agent_fn=one_provider_error, qs=provider_error_questions(), repeat=2
+    )
+    summary = read_summary(run_dir)
+    assert summary["provider_error_ids"] == ["T01"]
+    assert summary["provider_error_repeats"] == {"T01": [1, 2]}
+    assert summary["excluding_provider_errors"]["excluded"] == 2
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "- Overall: 2/4 (50%), 2 excluded" in md
+    assert "- T01 (runs 1, 2)" in md
+    assert "## Unstable questions\n\n- none\n" in md
+
+
+def test_one_run_does_not_claim_stability(tmp_path, files):
+    run_dir = run(tmp_path, files)
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "not measured, each question ran once" in md
+    assert read_summary(run_dir)["unstable_questions"] == []
+
+
+@pytest.mark.parametrize("bad", [0, -1, 6])
+def test_repeat_out_of_range_is_rejected(tmp_path, files, bad):
+    with pytest.raises(ValueError, match="repeat"):
+        run(tmp_path, files, repeat=bad)
+    assert not (tmp_path / "reports").exists()
+
+
+@pytest.mark.parametrize("bad", ["0", "6", "two"])
+def test_command_line_rejects_a_bad_repeat(bad, capsys):
+    with pytest.raises(SystemExit):
+        run_eval_module.main(["--chunk-set", "w600", "--label", "t", "--repeat", bad])
+    assert "--repeat" in capsys.readouterr().err
+
+
+def test_compare_works_with_repeated_runs(tmp_path, files, capsys):
+    qs = flaky_questions()
+    run_a = run(tmp_path / "a", files, qs=qs, repeat=2)
+    run_b = run(tmp_path / "b", files, qs=qs, repeat=2, agent_fn=passes_only_the_first_time())
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    assert "| overall | 4/6 (67%) | 3/6 (50%) | -17 pts |" in out
+    assert "Passed less often in B (B is worse): L01 (2/2 to 1/2)" in out
+    assert "Passed more often in B (B is better): none" in out
+    assert "Unstable in A: none" in out
+    assert "Unstable in B: L01" in out
+
+
+def test_compare_a_single_run_with_a_repeated_run(tmp_path, files, capsys):
+    run_a = run(tmp_path / "a", files)
+    run_b = run(tmp_path / "b", files, repeat=3)
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    # Same share of passes on both sides, so nothing is called better or worse.
+    assert "Passed less often in B (B is worse): none" in out
+    assert "Passed more often in B (B is better): none" in out
+    assert "Unstable in A: not measured, each question ran once" in out
+    assert "| overall | 2/3 (67%) | 6/9 (67%) | +0 pts |" in out
+
+
 # ---------------------------------------------------------------- crashes
 
 
@@ -398,7 +523,7 @@ def test_a_crash_is_recorded_and_the_run_continues(tmp_path, files):
     assert crashed["crash_error"] == "RuntimeError"
     assert crashed["result"] is None
     assert rows[2]["passed"] is True
-    text = (run_dir / "failures" / "U01.json").read_text(encoding="utf-8")
+    text = (run_dir / "failures" / "U01_r1.json").read_text(encoding="utf-8")
     assert "secret detail" not in text
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["status_counts"]["crashed"] == 1
@@ -457,6 +582,12 @@ def test_compare_shows_both_overall_rows(tmp_path, files, capsys):
     old = json.loads(summary_path.read_text(encoding="utf-8"))
     del old["excluding_provider_errors"], old["provider_error_ids"]
     summary_path.write_text(json.dumps(old), encoding="utf-8")
+    old_rows = read_rows(run_a)
+    for row in old_rows:
+        del row["repeat"]
+    (run_a / "results.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in old_rows), encoding="utf-8"
+    )
     assert compare_main([str(run_a), str(run_b)]) == 0
     out = capsys.readouterr().out
     assert "| overall | 1/3 (33%) | 2/3 (67%) | +33 pts |" in out

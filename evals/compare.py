@@ -3,8 +3,9 @@
     python -m evals.compare reports/A reports/B
 
 Prints a markdown table (A, B and the change), then the questions that flipped between
-pass and fail. It refuses to compare when the question file or the corpus differ, because
-then the two scores were not measured on the same exam.
+pass and fail. For runs made with --repeat it shows how often each question passed
+instead, and which questions were unstable. It refuses to compare when the question file
+or the corpus differ, because then the two scores were not measured on the same exam.
 """
 
 import argparse
@@ -18,7 +19,9 @@ from evals.run_eval import (
     TYPES,
     format_rate,
     format_rate_excluding,
+    group_by_id,
     is_provider_error,
+    is_unstable,
     rate_excluding_provider_errors,
 )
 
@@ -47,7 +50,8 @@ def load_report(folder: Path) -> dict[str, Any]:
         "folder": folder,
         "config": _read_json(folder / "config.json"),
         "summary": _read_json(folder / "summary.json"),
-        "rows": {row["id"]: row for row in rows},
+        # Question id -> all its attempts. Reports without --repeat have one each.
+        "rows": group_by_id(rows),
     }
 
 
@@ -86,6 +90,55 @@ def _diff(a: float | None, b: float | None) -> str:
     return "n/a" if a is None or b is None else f"{b - a:+.0f}"
 
 
+def _all_attempts(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [row for attempts in report["rows"].values() for row in attempts]
+
+
+def _passes(attempts: list[dict[str, Any]]) -> int:
+    return sum(bool(r["passed"]) for r in attempts)
+
+
+def _change_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) -> list[str]:
+    """Which questions got worse or better, judged by the share of runs that passed."""
+    worse, better = [], []
+    for i in sorted(set(a["rows"]) & set(b["rows"])):
+        ra, rb = a["rows"][i], b["rows"][i]
+        pa, pb = _passes(ra), _passes(rb)
+        # Cross multiply, so 1 of 2 and 2 of 4 count as the same share without rounding.
+        difference = pb * len(ra) - pa * len(rb)
+        text = f"{i} ({pa}/{len(ra)} to {pb}/{len(rb)})" if repeated else i
+        if difference < 0:
+            worse.append(text)
+        elif difference > 0:
+            better.append(text)
+    if repeated:
+        labels = ("Passed less often in B (B is worse)", "Passed more often in B (B is better)")
+    else:
+        labels = ("Pass to fail (B is worse)", "Fail to pass (B is better)")
+    lines = [
+        f"{label}: " + (", ".join(ids) or "none")
+        for label, ids in zip(labels, (worse, better), strict=True)
+    ]
+    if repeated:
+        for name, report in (("A", a), ("B", b)):
+            if all(len(x) == 1 for x in report["rows"].values()):
+                text = "not measured, each question ran once"
+            else:
+                unstable = sorted(i for i, x in report["rows"].items() if is_unstable(x))
+                text = ", ".join(unstable) or "none"
+            lines.append(f"Unstable in {name}: {text}")
+    return lines
+
+
+def _provider_error_line(name: str, report: dict[str, Any], repeated: bool) -> str:
+    found = []
+    for i, attempts in sorted(report["rows"].items()):
+        errors = sum(is_provider_error(r) for r in attempts)
+        if errors:
+            found.append(f"{i} ({errors} of {len(attempts)} runs)" if repeated else i)
+    return f"Provider errors in {name}: " + (", ".join(found) or "none")
+
+
 def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     sa, sb = a["summary"], b["summary"]
     label_a, label_b = a["config"]["label"], b["config"]["label"]
@@ -93,8 +146,8 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     if sa.get("mock") or sb.get("mock"):
         lines += [MOCK_BANNER, ""]
     # Worked out from the rows, so reports written before this row existed still compare.
-    xa = rate_excluding_provider_errors(list(a["rows"].values()))
-    xb = rate_excluding_provider_errors(list(b["rows"].values()))
+    xa = rate_excluding_provider_errors(_all_attempts(a))
+    xb = rate_excluding_provider_errors(_all_attempts(b))
     lines += [
         f"| | A: {label_a} | B: {label_b} | change |",
         "|---|---|---|---|",
@@ -114,15 +167,12 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     ta, tb = _tokens(sa), _tokens(sb)
     lines.append(f"| avg tokens | {_plain(ta)} | {_plain(tb)} | {_diff(ta, tb)} |")
 
-    common = sorted(set(a["rows"]) & set(b["rows"]))
-    broke = [i for i in common if a["rows"][i]["passed"] and not b["rows"][i]["passed"]]
-    fixed = [i for i in common if not a["rows"][i]["passed"] and b["rows"][i]["passed"]]
+    repeated = any(len(x) > 1 for report in (a, b) for x in report["rows"].values())
     lines += ["", "Average tokens are input + output + thinking.", ""]
-    lines.append("Pass to fail (B is worse): " + (", ".join(broke) or "none"))
-    lines.append("Fail to pass (B is better): " + (", ".join(fixed) or "none"))
-    for name, report in (("A", a), ("B", b)):
-        errors = sorted(i for i, row in report["rows"].items() if is_provider_error(row))
-        lines.append(f"Provider errors in {name}: " + (", ".join(errors) or "none"))
+    if repeated:
+        lines += ["Pass rates count every run of every question.", ""]
+    lines += _change_lines(a, b, repeated)
+    lines += [_provider_error_line(n, r, repeated) for n, r in (("A", a), ("B", b))]
     only = sorted(set(a["rows"]) ^ set(b["rows"]))
     if only:
         lines.append("Not in both runs, so not compared: " + ", ".join(only))

@@ -201,6 +201,9 @@ every question it got wrong.
 - `evals/run_eval.py`: `python -m evals.run_eval --chunk-set g600 --label A_w600`
   - refuses to run while any question is `reviewed: false`
   - `--only L01,T02` for quick tries, `--delay-seconds` (default 2) between questions
+  - `--repeat N` (default 1, max 5) runs the whole set N times into one report folder. Pass
+    rates count every attempt, the summary shows passed runs per question and lists
+    "Unstable questions" (passed in some runs, failed in others)
   - HTTP 429, 500, 503 or 504 provider errors are retried twice (waits of 10s then 30s) and
     the retry count is recorded; a question that crashes is recorded as a failure and the run
     goes on
@@ -209,13 +212,14 @@ every question it got wrong.
     - `config.json`: provider, model, temperature (the setting, whether it was sent and a
       note), embedder, chunk set, top_k, max steps, prompt version,
       git commit, dirty flag, corpus and questions.yaml fingerprints, start and end time
-    - `results.jsonl`: one line per question with checks, diagnostics and the full result
+    - `results.jsonl`: one line per attempt, with its `repeat` number, checks, diagnostics
+      and the full result
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
       tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
       trick questions retrieved a fixture. A second overall pass rate leaves out
-    `failed_provider_error` runs, shows how many were left out and lists their ids under
-    "Provider errors". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
-    - `failures/<question_id>.json`: retrieved chunks, tool calls, failed checks,
+      `failed_provider_error` runs, shows how many were left out and lists their ids under
+      "Provider errors". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
+    - `failures/<question_id>_r<repeat>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
   - suggested cause rules, in order: `provider_error` (failed_provider_error), `model_error`
     (other failed_*), `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool`

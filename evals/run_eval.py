@@ -1,10 +1,11 @@
 """Run the agent on every eval question, mark the answers, and write a report folder.
 
     python -m evals.run_eval --chunk-set g600 --label A_w600
+    python -m evals.run_eval --chunk-set g600 --label A_w600 --repeat 3
 
 What it writes (in reports/<YYYYMMDD-HHMM>_<label>/, or reports/_mock/... for the mock
 provider, which is git-ignored so mock numbers can never be committed by accident):
-  config.json, results.jsonl, summary.json, summary.md, failures/<id>.json
+  config.json, results.jsonl, summary.json, summary.md, failures/<id>_r<repeat>.json
 
 Rules this file keeps:
 - No AI marks anything. Marking lives in evals/scoring.py and is plain string checks.
@@ -50,6 +51,8 @@ RETRY_WAITS = (10, 30)
 # as "at most 500 characters", must not cause a retry.
 _RETRYABLE = re.compile(r"\(HTTP (429|500|503|504)\b")
 PREVIEW_CHARS = 300
+# Most times the whole question set may run in one report. Each run costs time and money.
+MAX_REPEAT = 5
 
 AgentFn = Callable[[str, Any, str], tuple[AgentResult, AgentTrace]]
 
@@ -133,7 +136,12 @@ def _preview(text: str) -> str:
 
 
 def failure_note(
-    q: Question, result: AgentResult | None, trace: AgentTrace | None, sc: Score, cause: str
+    q: Question,
+    repeat: int,
+    result: AgentResult | None,
+    trace: AgentTrace | None,
+    sc: Score,
+    cause: str,
 ) -> dict[str, Any]:
     retrieved = []
     if result is not None:
@@ -150,6 +158,7 @@ def failure_note(
             )
     return {
         "id": q.id,
+        "repeat": repeat,
         "type": q.type,
         "question": q.question,
         "expected_facts": q.expected_facts,
@@ -173,6 +182,7 @@ def evaluate_question(
     chunk_set: str,
     agent_fn: AgentFn,
     sleep: Callable[[float], None],
+    repeat: int = 1,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, AgentResult | None]:
     """Returns (results.jsonl row, failure note or None, the AgentResult or None)."""
     result: AgentResult | None = None
@@ -194,6 +204,7 @@ def evaluate_question(
     row = {
         "id": q.id,
         "type": q.type,
+        "repeat": repeat,
         "passed": sc.passed,
         "checks": sc.checks,
         "failed_checks": sc.failed_checks,
@@ -205,7 +216,7 @@ def evaluate_question(
         "cause_suggested": cause,
         "result": result.model_dump(mode="json") if result is not None else None,
     }
-    note = failure_note(q, result, trace, sc, cause) if cause is not None else None
+    note = failure_note(q, repeat, result, trace, sc, cause) if cause is not None else None
     return row, note, result
 
 
@@ -236,6 +247,19 @@ def rate_excluding_provider_errors(rows: list[dict[str, Any]]) -> dict[str, Any]
     return {**rate(kept), "excluded": len(rows) - len(kept)}
 
 
+def group_by_id(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """All attempts of each question, in the order the questions first appear."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(row["id"], []).append(row)
+    return grouped
+
+
+def is_unstable(attempts: list[dict[str, Any]]) -> bool:
+    """True when a question passed in some runs and failed in others."""
+    return len({bool(r["passed"]) for r in attempts}) > 1
+
+
 def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     results = [r["result"] for r in rows if r["result"] is not None]
     costs = [r["est_cost_usd"] for r in results]
@@ -243,12 +267,22 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     avg_cost = _mean(costs) if results and all(c is not None for c in costs) else None
 
     tricks = [r for r in rows if r["type"] == "trick"]
+    grouped = group_by_id(rows)
+    errors = {i: [r["repeat"] for r in a if is_provider_error(r)] for i, a in grouped.items()}
     return {
         "mock": mock,
+        "questions": len(grouped),
+        "repeat": max((r["repeat"] for r in rows), default=1),
+        # The pass rates below count every attempt, not every question.
         "overall": rate(rows),
         "by_type": {t: rate([r for r in rows if r["type"] == t]) for t in TYPES},
         "excluding_provider_errors": rate_excluding_provider_errors(rows),
-        "provider_error_ids": [r["id"] for r in rows if is_provider_error(r)],
+        "provider_error_ids": [i for i, repeats in errors.items() if repeats],
+        "provider_error_repeats": {i: repeats for i, repeats in errors.items() if repeats},
+        "per_question": {
+            i: {"passed": sum(r["passed"] for r in a), "runs": len(a)} for i, a in grouped.items()
+        },
+        "unstable_questions": [i for i, a in grouped.items() if is_unstable(a)],
         "avg_latency_ms": _mean([r["latency_ms"] for r in results]),
         "avg_input_tokens": _mean([r["input_tokens"] for r in results]),
         "avg_output_tokens": _mean([r["output_tokens"] for r in results]),
@@ -282,12 +316,15 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
     lines: list[str] = []
     if summary["mock"]:
         lines += [MOCK_BANNER, ""]
+    repeated = summary["repeat"] > 1
     lines += [
         f"# Eval summary: {config['label']}",
         "",
         f"- Provider and model: {config['provider']} / {config['model']}",
         f"- Chunk set: {config['chunk_set']} (embedder {config['embedder']})",
-        f"- Questions run: {summary['overall']['total']}",
+        f"- Questions run: {summary['questions']}",
+        f"- Runs of each question: {summary['repeat']}",
+        f"- Attempts counted in the pass rates: {summary['overall']['total']}",
         "",
         "## Pass rate",
         "",
@@ -305,11 +342,30 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "## Provider errors",
         "",
     ]
-    lines += [f"- {i}" for i in summary["provider_error_ids"]] or ["- none"]
+    errors = summary["provider_error_repeats"]
+    if repeated:
+        lines += [
+            f"- {i} ({'run' if len(ns) == 1 else 'runs'} {', '.join(map(str, ns))})"
+            for i, ns in errors.items()
+        ] or ["- none"]
+    else:
+        lines += [f"- {i}" for i in errors] or ["- none"]
+    per_question = summary["per_question"]
+    lines += ["", "## Passed runs per question", ""]
+    lines += [f"- {i}: {n['passed']}/{n['runs']}" for i, n in per_question.items()]
+    lines += ["", "## Unstable questions", ""]
+    if repeated:
+        lines += [
+            f"- {i}: {per_question[i]['passed']}/{per_question[i]['runs']}"
+            for i in summary["unstable_questions"]
+        ] or ["- none"]
+    else:
+        # One run cannot show whether a result would repeat, so we do not say "none".
+        lines.append("- not measured, each question ran once")
     cost = summary["avg_cost_usd"]
     lines += [
         "",
-        "## Averages per question",
+        f"## Averages per {'attempt' if repeated else 'question'}",
         "",
         f"- Latency: {_num(summary['avg_latency_ms'])} ms",
         f"- Input tokens: {_num(summary['avg_input_tokens'], 1)}",
@@ -327,7 +383,8 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "",
         "## Trap check",
         "",
-        f"- Trick questions that actually retrieved a fixture page: {fx['count']}/{fx['total']}",
+        f"- Trick {'attempts' if repeated else 'questions'} that actually retrieved a fixture "
+        f"page: {fx['count']}/{fx['total']}",
         "",
     ]
     return "\n".join(lines)
@@ -360,13 +417,16 @@ def run_eval(
     label: str,
     delay_seconds: float = 2.0,
     only: list[str] | None = None,
+    repeat: int = 1,
     questions_path: Path = DEFAULT_QUESTIONS_PATH,
     corpus_dir: Path = DEFAULT_CORPUS_DIR,
     reports_dir: Path = REPORTS_DIR,
     agent_fn: AgentFn = default_agent_fn,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Path:
-    """Run the selected questions and write the report folder. Returns the folder."""
+    """Run the selected questions `repeat` times into one report folder and return it."""
+    if not 1 <= repeat <= MAX_REPEAT:
+        raise ValueError(f"repeat must be between 1 and {MAX_REPEAT}")
     require_reviewed(questions)
     selected = questions
     if only:
@@ -406,6 +466,7 @@ def run_eval(
         "corpus_fingerprint": fingerprint_folder(corpus_dir),
         "questions_fingerprint": fingerprint_file(questions_path),
         "only": only or None,
+        "repeat": repeat,
         "started_at": started.isoformat(),
         "ended_at": None,
     }
@@ -413,16 +474,19 @@ def run_eval(
 
     rows: list[dict[str, Any]] = []
     with open(run_dir / "results.jsonl", "w", encoding="utf-8") as handle:
-        for index, q in enumerate(selected):
-            print(f"[{index + 1}/{len(selected)}] {q.id} ({q.type})")
-            row, note, _ = evaluate_question(q, settings, chunk_set, agent_fn, sleep)
+        # The whole set runs once, then again, so the runs of one question are spread
+        # out in time and not all hit by the same short provider problem.
+        attempts = [(n, q) for n in range(1, repeat + 1) for q in selected]
+        for index, (n, q) in enumerate(attempts):
+            print(f"[{index + 1}/{len(attempts)}] {q.id} ({q.type}) run {n}/{repeat}")
+            row, note, _ = evaluate_question(q, settings, chunk_set, agent_fn, sleep, n)
             rows.append(row)
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
             handle.flush()
             if note is not None:
-                _write_json(run_dir / "failures" / f"{q.id}.json", note)
+                _write_json(run_dir / "failures" / f"{q.id}_r{n}.json", note)
             print(f"  {'PASS' if row['passed'] else 'FAIL ' + ','.join(row['failed_checks'])}")
-            if delay_seconds > 0 and index < len(selected) - 1:
+            if delay_seconds > 0 and index < len(attempts) - 1:
                 sleep(delay_seconds)
 
     config["ended_at"] = datetime.now(UTC).isoformat()
@@ -454,6 +518,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--label", type=_label, required=True)
     parser.add_argument("--only", help="comma separated question ids, for quick tries")
     parser.add_argument("--delay-seconds", type=float, default=2.0)
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        choices=range(1, MAX_REPEAT + 1),
+        default=1,
+        help="run the whole question set this many times",
+    )
     parser.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS_PATH)
     args = parser.parse_args(argv)
     if args.delay_seconds < 0 or args.delay_seconds > 120:
@@ -472,6 +543,7 @@ def main(argv: list[str] | None = None) -> int:
             label=args.label,
             delay_seconds=args.delay_seconds,
             only=only,
+            repeat=args.repeat,
             questions_path=args.questions,
         )
     except (DatasetError, ValueError) as exc:
