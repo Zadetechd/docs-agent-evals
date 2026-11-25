@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     top_k: int = Field(default=5, ge=1, le=20)
     max_agent_steps: int = Field(default=5, ge=1, le=10)
     max_question_chars: int = Field(default=500, ge=10, le=4000)
+    # Which system prompt the agent uses (see SYSTEM_PROMPTS in app/agent.py).
+    prompt_version: Literal["v1", "v2"] = "v1"
     # Which set of chunks the agent reads. Same allowed characters as everywhere else.
     chunk_set: str = Field(default="w600", pattern=r"^[a-z0-9_-]{1,40}$")
 

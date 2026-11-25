@@ -178,6 +178,15 @@ def test_config_records_the_temperature_honestly(tmp_path, files, overrides, set
     assert note in config["temperature_note"]
 
 
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_config_and_results_record_the_prompt_version(tmp_path, files, stub_search, version):
+    settings = make_settings(llm_provider="mock", prompt_version=version)
+    run_dir = run(tmp_path, files, agent_fn=mock_agent, settings=settings)
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    assert config["prompt_version"] == version
+    assert {r["result"]["prompt_version"] for r in read_rows(run_dir)} == {version}
+
+
 def test_summary_numbers_and_markdown(tmp_path, files):
     run_dir = run(tmp_path, files)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))

@@ -36,8 +36,6 @@ from app.tools import FatalToolError, ToolContext, ToolOutcome, run_tool, tool_s
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v1"
-
 # The number of times we ask the model to fix a bad final answer before giving up.
 MAX_RETRIES = 2
 # Longest "what was wrong" note we send back to the model.
@@ -66,6 +64,26 @@ Your final reply must be JSON only, with no other text, using exactly these keys
 - refused: true or false
 - confidence: "low", "medium" or "high"
 """
+
+# v2 is v1 with extra rules added at the end. In the first real run (A_g600) two
+# unanswerable questions, U02 and U03, kept searching until the step limit instead of
+# refusing, and U02 also had a rejected tool call. These rules are requests to the model:
+# the code does not enforce them. Never edit v1, or old reports stop matching the prompt
+# they name.
+SYSTEM_PROMPT_V2 = (
+    SYSTEM_PROMPT
+    + """
+More rules:
+- Search at most twice for the same question. If two searches have not found the answer in \
+the documents, set refused to true. Do not keep searching with reworded queries.
+- When the retrieved documents are about a related topic but do not contain the specific \
+answer, set refused to true.
+- Only use the tool arguments shown in the tool definitions.
+"""
+)
+
+# The PROMPT_VERSION setting picks one of these, and every result records which.
+SYSTEM_PROMPTS = {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2}
 
 
 @dataclass
@@ -176,6 +194,8 @@ def run_agent_with_trace(
     """Run the agent on one question. Never raises."""
     started = time.perf_counter()
     set_name = chunk_set if chunk_set is not None else settings.chunk_set
+    prompt_version = settings.prompt_version
+    system_prompt = SYSTEM_PROMPTS[prompt_version]
 
     # Per-run state. Nothing here is shared between runs.
     trace = AgentTrace()
@@ -208,7 +228,7 @@ def run_agent_with_trace(
             provider=provider_name,
             model=model_name,
             chunk_set=set_name,
-            prompt_version=PROMPT_VERSION,
+            prompt_version=prompt_version,
         )
         return result, trace
 
@@ -225,7 +245,7 @@ def run_agent_with_trace(
         for _ in range(settings.max_agent_steps):
             totals["steps"] += 1
             try:
-                reply: ProviderReply = provider.next_step(SYSTEM_PROMPT, messages, specs)
+                reply: ProviderReply = provider.next_step(system_prompt, messages, specs)
             except ProviderError as exc:
                 # Provider messages are safe to show by contract (see ProviderError). The
                 # cleaning in finish() is a second guard: one line, no keys, short.

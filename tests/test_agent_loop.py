@@ -1,5 +1,6 @@
 """Tests for the agent loop. Most use a scripted model and a stubbed tool, so no database."""
 
+import hashlib
 import json
 import logging
 
@@ -7,7 +8,13 @@ import pytest
 
 from app import agent as agent_module
 from app import pricing
-from app.agent import PROMPT_VERSION, SYSTEM_PROMPT, run_agent, run_agent_with_trace
+from app.agent import (
+    SYSTEM_PROMPT,
+    SYSTEM_PROMPT_V2,
+    SYSTEM_PROMPTS,
+    run_agent,
+    run_agent_with_trace,
+)
 from app.embeddings import HashEmbedder
 from app.providers.base import ProviderError, ProviderReply, ToolCall
 from app.providers.mock import MockProvider
@@ -420,10 +427,63 @@ def test_run_ids_differ_and_chunk_set_comes_from_settings(stub_tools):
 
 
 def test_prompt_mentions_key_rules():
-    assert PROMPT_VERSION == "v1"
-    for word in ("DATA", "refused", "citations", "chunk_id", "JSON only"):
-        assert word in SYSTEM_PROMPT
-    assert chr(0x2014) not in SYSTEM_PROMPT
+    for prompt in SYSTEM_PROMPTS.values():
+        for word in ("DATA", "refused", "citations", "chunk_id", "JSON only"):
+            assert word in prompt
+        assert chr(0x2014) not in prompt
+
+
+def test_prompt_v1_text_is_unchanged():
+    # Reports from real runs name "v1", so its text must never change. Add a version instead.
+    digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()
+    assert digest == "280a15e673df95952b15e11ddc7ab6c78ae6540023c16169ad43ca152ebfd69c"
+    assert SYSTEM_PROMPTS["v1"] == SYSTEM_PROMPT
+
+
+def test_prompt_v2_is_v1_plus_the_new_rules():
+    assert SYSTEM_PROMPTS == {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2}
+    assert SYSTEM_PROMPT_V2.startswith(SYSTEM_PROMPT)
+    added = SYSTEM_PROMPT_V2[len(SYSTEM_PROMPT) :]
+    for rule in (
+        "Search at most twice for the same question.",
+        "If two searches have not found the answer in the documents, set refused to true.",
+        "Do not keep searching with reworded queries.",
+        "related topic but do not contain the specific answer, set refused to true.",
+        "Only use the tool arguments shown in the tool definitions.",
+    ):
+        assert rule in added
+        assert rule not in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_the_chosen_prompt_is_sent_to_the_model(version):
+    sent = []
+
+    class Recorder(FakeProvider):
+        def next_step(self, system, messages, tools):
+            sent.append(system)
+            return super().next_step(system, messages, tools)
+
+    run(Recorder([text(final_json(refused=True))]), prompt_version=version)
+    assert sent == [SYSTEM_PROMPTS[version]]
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize(
+    "script, status",
+    [
+        ([text(final_json(refused=True))], "refused"),
+        ([tool("search_docs", {"query": "q"}), text(final_json())], "answered"),
+        ([text("not json")] * 3, "failed_invalid_output"),
+        ([tool()] * 5, "failed_step_limit"),
+        ([ProviderError("boom")], "failed_provider_error"),
+        ([RuntimeError("unexpected")], "failed_provider_error"),
+    ],
+)
+def test_every_result_records_the_prompt_version(stub_tools, version, script, status):
+    result = run(FakeProvider(script), prompt_version=version)
+    assert result.status == status
+    assert result.prompt_version == version
 
 
 # 17: end to end

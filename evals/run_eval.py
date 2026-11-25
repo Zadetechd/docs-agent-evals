@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.agent import PROMPT_VERSION, AgentTrace, run_agent_with_trace
+from app.agent import AgentTrace, run_agent_with_trace
 from app.providers import get_provider, temperature_report
 from app.schemas import AgentResult
 from evals.dataset import (
@@ -460,7 +460,7 @@ def run_eval(
         "chunk_set": chunk_set,
         "top_k": settings.top_k,
         "max_agent_steps": settings.max_agent_steps,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": settings.prompt_version,
         "git_commit": commit,
         "git_dirty": dirty,
         "corpus_fingerprint": fingerprint_folder(corpus_dir),

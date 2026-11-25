@@ -84,6 +84,25 @@ def test_embed_pacing_limits_are_allowed():
     assert make_settings(embed_batch_size=100, embed_delay_seconds=60).embed_delay_seconds == 60
 
 
+def test_prompt_version_defaults_to_v1(settings):
+    assert settings.prompt_version == "v1"
+    assert make_settings(prompt_version="v2").prompt_version == "v2"
+
+
+@pytest.mark.parametrize("bad", ["", "v3", "V2", "2", "v2 "])
+def test_invalid_prompt_version_is_rejected(bad):
+    with pytest.raises(ValidationError, match="prompt_version"):
+        make_settings(prompt_version=bad)
+
+
+def test_prompt_version_is_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("PROMPT_VERSION", "v2")
+    assert make_settings().prompt_version == "v2"
+    monkeypatch.setenv("PROMPT_VERSION", "v9")
+    with pytest.raises(ValidationError, match="prompt_version"):
+        make_settings()
+
+
 def test_temperature_defaults_to_zero(settings):
     assert settings.gemini_temperature == 0.0
     assert settings.claude_temperature == 0.0
