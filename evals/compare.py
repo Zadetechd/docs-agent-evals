@@ -6,8 +6,8 @@ Prints a markdown table (A, B and the change), then the questions that flipped b
 pass and fail. For runs made with --repeat it shows how often each question passed
 instead, and which questions were unstable. Attempts excluded as temporary provider
 errors are left out of everything except the plain pass rate rows. It refuses to compare
-when the question file
-or the corpus differ, because then the two scores were not measured on the same exam.
+when the question file or the corpus differ, because then the two scores were not measured
+on the same exam.
 """
 
 import argparse

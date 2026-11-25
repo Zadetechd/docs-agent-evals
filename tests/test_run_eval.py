@@ -133,6 +133,7 @@ def test_config_has_the_required_fields(tmp_path, files):
         "top_k",
         "max_agent_steps",
         "prompt_version",
+        "scoring_version",
         "git_commit",
         "git_dirty",
         "corpus_fingerprint",
@@ -142,6 +143,9 @@ def test_config_has_the_required_fields(tmp_path, files):
     ):
         assert key in config
     assert config["ended_at"] is not None
+    assert config["scoring_version"] == 2
+    assert read_summary(run_dir)["scoring_version"] == 2
+    assert "- Scoring version: 2\n" in (run_dir / "summary.md").read_text(encoding="utf-8")
     assert len(config["corpus_fingerprint"]) == 64
 
 

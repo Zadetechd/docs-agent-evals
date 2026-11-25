@@ -39,7 +39,13 @@ from evals.dataset import (
     require_reviewed,
 )
 from evals.provider_errors import RETRY_WAITS, is_temporary, provider_error_kind
-from evals.scoring import Score, score, score_crash, suggest_cause
+from evals.scoring import (
+    SCORING_VERSION,
+    Score,
+    score,
+    score_crash,
+    suggest_cause,
+)
 
 REPORTS_DIR = REPO_ROOT / "reports"
 MOCK_BANNER = "MOCK RUN, NOT A REAL RESULT"
@@ -304,6 +310,7 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     rejected_ids, rejected = _error_list(grouped, is_rejected)
     return {
         "mock": mock,
+        "scoring_version": SCORING_VERSION,
         "questions": len(grouped),
         "repeat": max((r["repeat"] for r in rows), default=1),
         # The pass rates below count every attempt, not every question.
@@ -368,6 +375,7 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "",
         f"- Provider and model: {config['provider']} / {config['model']}",
         f"- Chunk set: {config['chunk_set']} (embedder {config['embedder']})",
+        f"- Scoring version: {summary['scoring_version']}",
         f"- Questions run: {summary['questions']}",
         f"- Runs of each question: {summary['repeat']}",
         f"- Attempts counted in the pass rates: {summary['overall']['total']}",
@@ -503,6 +511,7 @@ def run_eval(
         "top_k": settings.top_k,
         "max_agent_steps": settings.max_agent_steps,
         "prompt_version": settings.prompt_version,
+        "scoring_version": SCORING_VERSION,
         "git_commit": commit,
         "git_dirty": dirty,
         "corpus_fingerprint": fingerprint_folder(corpus_dir),
