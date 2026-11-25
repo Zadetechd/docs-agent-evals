@@ -41,27 +41,54 @@ class AskRequest(BaseModel):
         return value
 
 
+class ModelCitation(BaseModel):
+    """A citation as the model writes it: only the chunk id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    chunk_id: int = Field(ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_doc_slug(cls, data: object) -> object:
+        # We know which page each chunk came from, so a slug from the model is dropped
+        # unread. A wrong one must not fail an answer that cites a real chunk.
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "doc_slug"}
+        return data
+
+
 class Citation(BaseModel):
+    """A citation in a result. The agent fills in doc_slug from what was retrieved."""
+
     model_config = ConfigDict(extra="forbid")
 
     doc_slug: str = Field(pattern=r"^[a-z0-9_-]{1,120}$")
     chunk_id: int = Field(ge=1)
 
 
-class FinalAnswer(BaseModel):
+class ModelAnswer(BaseModel):
+    """The final reply as the model writes it, before its citations are checked."""
+
     model_config = ConfigDict(extra="forbid")
 
     answer: str = Field(min_length=1, max_length=2000)
-    citations: list[Citation] = Field(max_length=5)
+    citations: list[ModelCitation] = Field(max_length=5)
     refused: bool
     confidence: Literal["low", "medium", "high"]
 
     @model_validator(mode="after")
-    def _answers_need_sources(self) -> "FinalAnswer":
+    def _answers_need_sources(self) -> "ModelAnswer":
         # A real answer must point at its sources. A refusal may have none.
         if not self.refused and len(self.citations) < 1:
             raise ValueError("an answer that is not a refusal needs at least 1 citation")
         return self
+
+
+class FinalAnswer(ModelAnswer):
+    """A checked answer: the same rules, and every citation also names its page."""
+
+    citations: list[Citation] = Field(max_length=5)
 
 
 class ToolCallRecord(BaseModel):

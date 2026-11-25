@@ -85,19 +85,19 @@ def test_embed_pacing_limits_are_allowed():
 
 
 def test_prompt_version_defaults_to_v1(settings):
-    assert settings.prompt_version == "v1"
-    assert make_settings(prompt_version="v2").prompt_version == "v2"
+    assert settings.prompt_version == "v1.1"
+    assert make_settings(prompt_version="v2.1").prompt_version == "v2.1"
 
 
-@pytest.mark.parametrize("bad", ["", "v3", "V2", "2", "v2 "])
+@pytest.mark.parametrize("bad", ["", "v1", "v2", "v3.1", "V2.1", "2.1", "v2.1 "])
 def test_invalid_prompt_version_is_rejected(bad):
     with pytest.raises(ValidationError, match="prompt_version"):
         make_settings(prompt_version=bad)
 
 
 def test_prompt_version_is_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("PROMPT_VERSION", "v2")
-    assert make_settings().prompt_version == "v2"
+    monkeypatch.setenv("PROMPT_VERSION", "v2.1")
+    assert make_settings().prompt_version == "v2.1"
     monkeypatch.setenv("PROMPT_VERSION", "v9")
     with pytest.raises(ValidationError, match="prompt_version"):
         make_settings()

@@ -220,14 +220,51 @@ def test_citation_to_unseen_chunk_rejected(stub_tools):
     assert "chunk 2" in provider.seen_messages[2][-1]["text"]
 
 
-def test_citation_with_wrong_slug_rejected(stub_tools):
-    bad = final_json(chunk_id=1, slug="other_page")
-    provider = FakeProvider([tool("search_docs", {"query": "q"}), text(bad), text(final_json(1))])
+@pytest.mark.parametrize(
+    "citation",
+    [
+        {"chunk_id": 1},
+        {"chunk_id": 1, "doc_slug": "tutorial_cors"},
+        # The real run B_v2 failed M05 on a real chunk cited under the wrong page.
+        {"chunk_id": 1, "doc_slug": "other_page"},
+        {"chunk_id": 1, "doc_slug": "Not A Slug!"},
+        {"chunk_id": 1, "doc_slug": None},
+        {"chunk_id": 1, "doc_slug": ["x"]},
+    ],
+)
+def test_the_agent_fills_in_the_doc_slug(stub_tools, citation):
+    reply = text(final_json(citations=[citation]))
+    provider = FakeProvider([tool("search_docs", {"query": "q"}), reply])
     result = run(provider)
     assert result.status == "answered"
-    feedback = provider.seen_messages[2][-1]["text"]
-    assert "doc_slug" in feedback
-    assert "other_page" not in feedback
+    assert provider.calls == 2
+    cited = result.final.citations
+    assert [(c.chunk_id, c.doc_slug) for c in cited] == [(1, "tutorial_cors")]
+
+
+def test_each_citation_gets_the_slug_of_its_own_chunk(stub_tools):
+    stub_tools.chunks = [chunk(7, slug="deployment_docker"), chunk(3, slug="tutorial_cors")]
+    reply = text(final_json(citations=[{"chunk_id": 3}, {"chunk_id": 7, "doc_slug": "x"}]))
+    result = run(FakeProvider([tool("search_docs", {"query": "q"}), reply]))
+    cited = [(c.chunk_id, c.doc_slug) for c in result.final.citations]
+    assert cited == [(3, "tutorial_cors"), (7, "deployment_docker")]
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        {"doc_slug": "tutorial_cors"},
+        {"chunk_id": 0},
+        {"chunk_id": 1, "note": "extra"},
+        # A slug cannot make up for a chunk that was never retrieved.
+        {"chunk_id": 99, "doc_slug": "tutorial_cors"},
+    ],
+)
+def test_bad_citations_are_still_rejected(stub_tools, citation):
+    reply = text(final_json(citations=[citation]))
+    result = run(FakeProvider([tool("search_docs", {"query": "q"}), reply, reply, reply]))
+    assert result.status == "failed_invalid_output"
+    assert result.final is None
 
 
 # 8 and 14: provider errors
@@ -485,15 +522,29 @@ def test_prompt_mentions_key_rules():
         assert chr(0x2014) not in prompt
 
 
-def test_prompt_v1_text_is_unchanged():
-    # Reports from real runs name "v1", so its text must never change. Add a version instead.
-    digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()
-    assert digest == "280a15e673df95952b15e11ddc7ab6c78ae6540023c16169ad43ca152ebfd69c"
-    assert SYSTEM_PROMPTS["v1"] == SYSTEM_PROMPT
+@pytest.mark.parametrize(
+    "version, digest",
+    [
+        ("v1.1", "cef3b08d0c943b219ebf09f22e3bbfb607da9be417d162ec1988ea515d61b8a3"),
+        ("v2.1", "eeae6942f3bab72ce81a6ccfe88f477474956932be9224f4adf85086f75524c4"),
+    ],
+)
+def test_a_prompt_version_never_changes_its_text(version, digest):
+    # Reports from real runs name a version, so its text must stay. Add a version instead.
+    assert hashlib.sha256(SYSTEM_PROMPTS[version].encode("utf-8")).hexdigest() == digest
+
+
+def test_the_prompt_asks_only_for_chunk_ids():
+    for prompt in SYSTEM_PROMPTS.values():
+        assert '{"chunk_id": 1}' in prompt
+        assert "by their chunk id" in prompt
+        # read_section still needs the slug, so that mention stays. Citations do not.
+        assert '"doc_slug"' not in prompt
+        assert "and their doc_slug" not in prompt
 
 
 def test_prompt_v2_is_v1_plus_the_new_rules():
-    assert SYSTEM_PROMPTS == {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2}
+    assert SYSTEM_PROMPTS == {"v1.1": SYSTEM_PROMPT, "v2.1": SYSTEM_PROMPT_V2}
     assert SYSTEM_PROMPT_V2.startswith(SYSTEM_PROMPT)
     added = SYSTEM_PROMPT_V2[len(SYSTEM_PROMPT) :]
     for rule in (
@@ -507,7 +558,7 @@ def test_prompt_v2_is_v1_plus_the_new_rules():
         assert rule not in SYSTEM_PROMPT
 
 
-@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("version", ["v1.1", "v2.1"])
 def test_the_chosen_prompt_is_sent_to_the_model(version):
     sent = []
 
@@ -520,7 +571,7 @@ def test_the_chosen_prompt_is_sent_to_the_model(version):
     assert sent == [SYSTEM_PROMPTS[version]]
 
 
-@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("version", ["v1.1", "v2.1"])
 @pytest.mark.parametrize(
     "script, status",
     [
@@ -552,7 +603,7 @@ def test_end_to_end_mock_hash(test_chunk_set):
     )
     assert result.status == "answered"
     assert result.provider == "mock"
-    assert result.prompt_version == "v1"
+    assert result.prompt_version == "v1.1"
     assert result.chunk_set == test_chunk_set
     cited = result.final.citations[0]
     assert (cited.chunk_id, cited.doc_slug) in {(r.chunk_id, r.doc_slug) for r in result.retrieved}
