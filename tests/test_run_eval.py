@@ -233,7 +233,16 @@ def test_summary_shows_both_pass_rates_and_lists_provider_errors(tmp_path, files
     assert summary["provider_error_ids"] == ["T01"]
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "| Overall | 1/3 (33%) |" in md
-    assert "- Overall: 1/2 (50%), 1 excluded" in md
+    assert "| Overall | 1/2 (50%), 1 excluded |" in md
+    assert summary["by_type_excluding_provider_errors"]["trick"] == {
+        "passed": 0,
+        "total": 0,
+        "pass_rate": None,
+        "excluded": 1,
+    }
+    assert "| trick | n/a, 1 excluded |" in md
+    assert "| lookup | 1/1 (100%), 0 excluded |" in md
+    assert "- T01: 0/0, 1 excluded\n" in md
     error = "Gemini API error (HTTP 503 UNAVAILABLE)"
     assert f"## Provider errors\n\n- T01: {error}\n" in md
     assert "## Provider rejected requests\n\n- none\n" in md
@@ -329,7 +338,7 @@ def test_a_temporary_error_is_excluded_only_after_every_retry(retries, kind):
 def test_summary_says_none_when_there_are_no_provider_errors(tmp_path, files):
     run_dir = run(tmp_path, files)
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
-    assert "- Overall: 2/3 (67%), 0 excluded" in md
+    assert "| Overall | 2/3 (67%), 0 excluded |" in md
     assert "## Provider errors\n\n- none\n" in md
 
 
@@ -339,7 +348,7 @@ def test_every_run_a_provider_error_gives_no_rate(tmp_path, files):
 
     run_dir = run(tmp_path, files, agent_fn=down)
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
-    assert "- Overall: n/a, 3 excluded" in md
+    assert "| Overall | n/a, 3 excluded |" in md
 
 
 def test_mock_summary_is_labelled_and_goes_to_the_mock_folder(tmp_path, files):
@@ -586,7 +595,7 @@ def test_repeat_counts_every_attempt_and_shows_unstable_questions(tmp_path, file
     assert summary["overall"]["passed"] == 3 and summary["overall"]["total"] == 6
     assert summary["by_type"]["lookup"]["total"] == 2
     assert summary["excluding_provider_errors"]["total"] == 6
-    assert summary["per_question"]["L01"] == {"passed": 1, "runs": 2}
+    assert summary["per_question"]["L01"] == {"passed": 1, "runs": 2, "excluded": 0}
     assert summary["unstable_questions"] == ["L01"]
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "| Overall | 3/6 (50%) |" in md
@@ -606,7 +615,7 @@ def test_repeat_lists_which_runs_were_provider_errors(tmp_path, files):
     ]
     assert summary["excluding_provider_errors"]["excluded"] == 2
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
-    assert "- Overall: 2/4 (50%), 2 excluded" in md
+    assert "| Overall | 2/4 (50%), 2 excluded |" in md
     for number in (1, 2):
         assert f"- T01 (run {number}): Gemini API error (HTTP 503 UNAVAILABLE)\n" in md
     assert "## Unstable questions\n\n- none\n" in md
@@ -656,6 +665,86 @@ def test_compare_a_single_run_with_a_repeated_run(tmp_path, files, capsys):
     assert "Passed more often in B (B is better): none" in out
     assert "Unstable in A: not measured, each question ran once" in out
     assert "| overall | 2/3 (67%) | 6/9 (67%) | +0 pts |" in out
+
+
+# ---------------------------------------------------------------- excluded attempts
+
+
+def busy_on(calls_that_fail):
+    """L01 hits a temporary provider error on the given calls (counted over all its calls,
+    retries included) and answers correctly on the others."""
+    calls = []
+
+    def agent(question, settings, chunk_set):
+        if question == "flaky?":
+            calls.append(1)
+            if len(calls) in calls_that_fail:
+                return provider_error("Gemini API error (HTTP 503 UNAVAILABLE)"), AgentTrace()
+        return make_result(), AgentTrace()
+
+    return agent
+
+
+def test_an_excluded_attempt_is_left_out_of_the_per_question_counts(tmp_path, files):
+    # Run 1 of L01 takes calls 1 to 3 (all busy), run 2 is call 4 and passes.
+    run_dir = run(tmp_path, files, agent_fn=busy_on({1, 2, 3}), qs=flaky_questions(), repeat=2)
+    summary = read_summary(run_dir)
+    assert summary["per_question"]["L01"] == {"passed": 1, "runs": 1, "excluded": 1}
+    assert summary["unstable_questions"] == []
+    assert summary["by_type"]["lookup"]["total"] == 2
+    assert summary["by_type_excluding_provider_errors"]["lookup"] == {
+        "passed": 1,
+        "total": 1,
+        "pass_rate": 1.0,
+        "excluded": 1,
+    }
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "- L01: 1/1, 1 excluded\n" in md
+    assert "| lookup | 1/2 (50%) |" in md
+    assert "| lookup | 1/1 (100%), 1 excluded |" in md
+    assert "## Unstable questions\n\n- none\n" in md
+
+
+def test_compare_ignores_excluded_attempts(tmp_path, files, capsys):
+    qs = flaky_questions()
+    run_a = run(tmp_path / "a", files, qs=qs, repeat=2)
+    run_b = run(tmp_path / "b", files, qs=qs, repeat=2, agent_fn=busy_on({1, 2, 3}))
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    # With the excluded run counted, L01 would look worse and unstable in B.
+    assert "Passed less often in B (B is worse): none" in out
+    assert "Passed more often in B (B is better): none" in out
+    assert "Unstable in B: none" in out
+    assert "| lookup | 2/2 (100%) | 1/2 (50%) | -50 pts |" in out
+    assert (
+        "| lookup excluding provider errors | 2/2 (100%), 0 excluded | "
+        "1/1 (100%), 1 excluded | +0 pts |"
+    ) in out
+    for kind in ("multi_step", "unanswerable", "trick"):
+        assert f"| {kind} excluding provider errors |" in out
+
+
+def test_compare_says_how_many_runs_were_excluded_when_a_question_changed(tmp_path, files, capsys):
+    qs = flaky_questions()
+
+    def never_right(question, settings, chunk_set):
+        return make_result(answer="no idea"), AgentTrace()
+
+    run_a = run(tmp_path / "a", files, qs=qs, repeat=2, agent_fn=never_right)
+    run_b = run(tmp_path / "b", files, qs=qs, repeat=2, agent_fn=busy_on({1, 2, 3}))
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    assert "L01 (A 0/2; B 1/1, 1 excluded)" in out
+
+
+def test_compare_does_not_judge_a_question_with_every_run_excluded(tmp_path, files, capsys):
+    qs = provider_error_questions()
+    run_a = run(tmp_path / "a", files, qs=qs)
+    run_b = run(tmp_path / "b", files, qs=qs, agent_fn=one_provider_error)
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    assert "Pass to fail (B is worse): none" in out
+    assert "Every run excluded in A or B, so not compared: T01" in out
 
 
 # ---------------------------------------------------------------- crashes

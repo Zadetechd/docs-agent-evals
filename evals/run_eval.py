@@ -242,10 +242,30 @@ def is_rejected(row: dict[str, Any]) -> bool:
     return provider_error_kind(row) == "rejected"
 
 
+def kept_attempts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The attempts that say something about the agent: all but the excluded ones."""
+    return [r for r in rows if not is_excluded(r)]
+
+
 def rate_excluding_provider_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """The pass rate without temporary provider errors, always with the number left out."""
-    kept = [r for r in rows if not is_excluded(r)]
+    kept = kept_attempts(rows)
     return {**rate(kept), "excluded": len(rows) - len(kept)}
+
+
+def question_counts(attempts: list[dict[str, Any]]) -> dict[str, int]:
+    """Passed runs of one question. Excluded attempts are not counted as runs."""
+    kept = kept_attempts(attempts)
+    return {
+        "passed": sum(bool(r["passed"]) for r in kept),
+        "runs": len(kept),
+        "excluded": len(attempts) - len(kept),
+    }
+
+
+def format_count(counts: dict[str, int]) -> str:
+    text = f"{counts['passed']}/{counts['runs']}"
+    return f"{text}, {counts['excluded']} excluded" if counts["excluded"] else text
 
 
 def group_by_id(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -257,8 +277,9 @@ def group_by_id(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
 
 
 def is_unstable(attempts: list[dict[str, Any]]) -> bool:
-    """True when a question passed in some runs and failed in others."""
-    return len({bool(r["passed"]) for r in attempts}) > 1
+    """True when a question passed in some runs and failed in others. An excluded attempt
+    is not a failure of the agent, so it cannot make a question unstable."""
+    return len({bool(r["passed"]) for r in kept_attempts(attempts)}) > 1
 
 
 def _error_list(
@@ -289,15 +310,16 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
         "overall": rate(rows),
         "by_type": {t: rate([r for r in rows if r["type"] == t]) for t in TYPES},
         "excluding_provider_errors": rate_excluding_provider_errors(rows),
-        # Left out of the rate above.
+        "by_type_excluding_provider_errors": {
+            t: rate_excluding_provider_errors([r for r in rows if r["type"] == t]) for t in TYPES
+        },
+        # Left out of the two rates above and of the per question counts.
         "provider_error_ids": excluded_ids,
         "provider_errors": excluded,
         # Counted as failures in both rates.
         "provider_rejected_ids": rejected_ids,
         "provider_rejected": rejected,
-        "per_question": {
-            i: {"passed": sum(r["passed"] for r in a), "runs": len(a)} for i, a in grouped.items()
-        },
+        "per_question": {i: question_counts(a) for i, a in grouped.items()},
         "unstable_questions": [i for i, a in grouped.items() if is_unstable(a)],
         "avg_latency_ms": _mean([r["latency_ms"] for r in results]),
         "avg_input_tokens": _mean([r["input_tokens"] for r in results]),
@@ -361,22 +383,23 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "",
         "## Pass rate excluding provider errors",
         "",
-        f"- Overall: {format_rate_excluding(summary['excluding_provider_errors'])}",
-        "",
-        "## Provider errors",
-        "",
+        "| Group | Passed |",
+        "|---|---|",
+        f"| Overall | {format_rate_excluding(summary['excluding_provider_errors'])} |",
     ]
+    by_type = summary["by_type_excluding_provider_errors"]
+    lines += [f"| {t} | {format_rate_excluding(by_type[t])} |" for t in TYPES]
+    lines += ["", "## Provider errors", ""]
     lines += _error_lines(summary["provider_errors"], repeated)
     lines += ["", "## Provider rejected requests", ""]
     lines += _error_lines(summary["provider_rejected"], repeated)
     per_question = summary["per_question"]
     lines += ["", "## Passed runs per question", ""]
-    lines += [f"- {i}: {n['passed']}/{n['runs']}" for i, n in per_question.items()]
+    lines += [f"- {i}: {format_count(n)}" for i, n in per_question.items()]
     lines += ["", "## Unstable questions", ""]
     if repeated:
         lines += [
-            f"- {i}: {per_question[i]['passed']}/{per_question[i]['runs']}"
-            for i in summary["unstable_questions"]
+            f"- {i}: {format_count(per_question[i])}" for i in summary["unstable_questions"]
         ] or ["- none"]
     else:
         # One run cannot show whether a result would repeat, so we do not say "none".

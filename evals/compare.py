@@ -4,7 +4,9 @@
 
 Prints a markdown table (A, B and the change), then the questions that flipped between
 pass and fail. For runs made with --repeat it shows how often each question passed
-instead, and which questions were unstable. It refuses to compare when the question file
+instead, and which questions were unstable. Attempts excluded as temporary provider
+errors are left out of everything except the plain pass rate rows. It refuses to compare
+when the question file
 or the corpus differ, because then the two scores were not measured on the same exam.
 """
 
@@ -18,10 +20,13 @@ from evals.provider_errors import provider_error_kind
 from evals.run_eval import (
     MOCK_BANNER,
     TYPES,
+    format_count,
     format_rate,
     format_rate_excluding,
     group_by_id,
     is_unstable,
+    kept_attempts,
+    question_counts,
     rate_excluding_provider_errors,
 )
 
@@ -94,19 +99,23 @@ def _all_attempts(report: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for attempts in report["rows"].values() for row in attempts]
 
 
-def _passes(attempts: list[dict[str, Any]]) -> int:
-    return sum(bool(r["passed"]) for r in attempts)
-
-
 def _change_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) -> list[str]:
-    """Which questions got worse or better, judged by the share of runs that passed."""
-    worse, better = [], []
+    """Which questions got worse or better, judged by the share of runs that passed.
+    Excluded attempts are not counted as runs."""
+    worse, better, no_runs = [], [], []
     for i in sorted(set(a["rows"]) & set(b["rows"])):
-        ra, rb = a["rows"][i], b["rows"][i]
-        pa, pb = _passes(ra), _passes(rb)
+        ca, cb = question_counts(a["rows"][i]), question_counts(b["rows"][i])
+        if not ca["runs"] or not cb["runs"]:
+            # Nothing is left on one side, so there is nothing to compare it with.
+            no_runs.append(i)
+            continue
         # Cross multiply, so 1 of 2 and 2 of 4 count as the same share without rounding.
-        difference = pb * len(ra) - pa * len(rb)
-        text = f"{i} ({pa}/{len(ra)} to {pb}/{len(rb)})" if repeated else i
+        difference = cb["passed"] * ca["runs"] - ca["passed"] * cb["runs"]
+        text = i
+        if ca["excluded"] or cb["excluded"]:
+            text += f" (A {format_count(ca)}; B {format_count(cb)})"
+        elif repeated:
+            text += f" ({format_count(ca)} to {format_count(cb)})"
         if difference < 0:
             worse.append(text)
         elif difference > 0:
@@ -119,12 +128,18 @@ def _change_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) -> list[
         f"{label}: " + (", ".join(ids) or "none")
         for label, ids in zip(labels, (worse, better), strict=True)
     ]
+    if no_runs:
+        lines.append("Every run excluded in A or B, so not compared: " + ", ".join(no_runs))
     if repeated:
         for name, report in (("A", a), ("B", b)):
             if all(len(x) == 1 for x in report["rows"].values()):
                 text = "not measured, each question ran once"
             else:
-                unstable = sorted(i for i, x in report["rows"].items() if is_unstable(x))
+                unstable = []
+                for i, attempts in sorted(report["rows"].items()):
+                    if is_unstable(attempts):
+                        left_out = len(attempts) - len(kept_attempts(attempts))
+                        unstable.append(f"{i} ({left_out} excluded)" if left_out else i)
                 text = ", ".join(unstable) or "none"
             lines.append(f"Unstable in {name}: {text}")
     return lines
@@ -162,6 +177,14 @@ def _provider_error_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) 
     return lines
 
 
+def _excluding_row(group: str, rows_a: list[dict[str, Any]], rows_b: list[dict[str, Any]]) -> str:
+    xa, xb = rate_excluding_provider_errors(rows_a), rate_excluding_provider_errors(rows_b)
+    return (
+        f"| {group} excluding provider errors | {format_rate_excluding(xa)} | "
+        f"{format_rate_excluding(xb)} | {_rate_change(xa, xb)} |"
+    )
+
+
 def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     sa, sb = a["summary"], b["summary"]
     label_a, label_b = a["config"]["label"], b["config"]["label"]
@@ -169,20 +192,25 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     if sa.get("mock") or sb.get("mock"):
         lines += [MOCK_BANNER, ""]
     # Worked out from the rows, so reports written before this row existed still compare.
-    xa = rate_excluding_provider_errors(_all_attempts(a))
-    xb = rate_excluding_provider_errors(_all_attempts(b))
+    rows_a, rows_b = _all_attempts(a), _all_attempts(b)
     lines += [
         f"| | A: {label_a} | B: {label_b} | change |",
         "|---|---|---|---|",
         f"| overall | {format_rate(sa['overall'])} | {format_rate(sb['overall'])} | "
         f"{_rate_change(sa['overall'], sb['overall'])} |",
-        f"| overall excluding provider errors | {format_rate_excluding(xa)} | "
-        f"{format_rate_excluding(xb)} | {_rate_change(xa, xb)} |",
+        _excluding_row("overall", rows_a, rows_b),
     ]
     for t in TYPES:
         ea, eb = sa["by_type"][t], sb["by_type"][t]
         change = _rate_change(ea, eb)
         lines.append(f"| {t} | {format_rate(ea)} | {format_rate(eb)} | {change} |")
+        lines.append(
+            _excluding_row(
+                t,
+                [r for r in rows_a if r["type"] == t],
+                [r for r in rows_b if r["type"] == t],
+            )
+        )
     la, lb = sa["avg_latency_ms"], sb["avg_latency_ms"]
     lines.append(
         f"| avg latency | {_plain(la, ' ms')} | {_plain(lb, ' ms')} | {_diff(la, lb)} ms |"

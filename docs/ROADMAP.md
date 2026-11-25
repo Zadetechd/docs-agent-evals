@@ -223,8 +223,10 @@ every question it got wrong.
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
       tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
       trick questions retrieved a fixture. A second overall pass rate leaves out only
-      temporary provider errors that remain after every retry, shows how many were left out
-      and lists each one under "Provider errors" with its error text. Any other
+      temporary provider errors that remain after every retry, overall and by type, and shows
+      how many were left out. Per question counts and "Unstable questions" leave those
+      attempts out too and say so ("L01: 1/1, 1 excluded"). Each one is listed under
+      "Provider errors" with its error text. Any other
       `failed_provider_error` counts as a failure and is listed under "Provider rejected
       requests". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
     - `failures/<question_id>_r<repeat>.json`: retrieved chunks, tool calls, failed checks,
@@ -239,8 +241,9 @@ every question it got wrong.
     `harness_error` is used only when the harness itself crashed on a question.
     `ambiguous_question` is only ever set by you
 - `evals/compare.py`: `python -m evals.compare reports/A reports/B` prints a before and
-  after markdown table (overall, overall excluding provider errors, by type, latency, tokens)
-  and the questions that flipped.
+  after markdown table (overall and by type, each also excluding provider errors, latency,
+  tokens) and the questions that flipped. Excluded attempts do not count when it decides
+  which questions got better, worse or unstable.
   It refuses when the questions.yaml or corpus fingerprints differ
 - Tests: `test_scoring.py`, `test_run_eval.py` (mock provider, tiny question file)
 
