@@ -38,19 +38,13 @@ from evals.dataset import (
     load_questions,
     require_reviewed,
 )
+from evals.provider_errors import RETRY_WAITS, is_temporary, provider_error_kind
 from evals.scoring import Score, score, score_crash, suggest_cause
 
 REPORTS_DIR = REPO_ROOT / "reports"
 MOCK_BANNER = "MOCK RUN, NOT A REAL RESULT"
 TYPES = ("lookup", "multi_step", "unanswerable", "trick")
 
-# Waits before retry 1 and retry 2 when the provider has a passing problem: "slow down"
-# (429), an internal error (500), "busy" (503), a deadline that ran out (504), or a network
-# timeout or connection error on the way there.
-RETRY_WAITS = (10, 30)
-# Only the start of the reason counts, before its first colon. Text inside Google's
-# message, such as "at most 500 characters", must not cause a retry.
-_RETRYABLE = re.compile(r"^[^:]*\(HTTP (429|500|503|504)\b|^(Gemini|Claude) network error \(")
 PREVIEW_CHARS = 300
 # Most times the whole question set may run in one report. Each run costs time and money.
 MAX_REPEAT = 5
@@ -107,7 +101,7 @@ def default_agent_fn(
 
 
 def _is_retryable(result: AgentResult) -> bool:
-    return result.status == "failed_provider_error" and bool(_RETRYABLE.search(result.error or ""))
+    return result.status == "failed_provider_error" and is_temporary(result.error)
 
 
 def ask_with_retries(
@@ -117,9 +111,9 @@ def ask_with_retries(
     agent_fn: AgentFn,
     sleep: Callable[[float], None],
 ) -> tuple[AgentResult, AgentTrace, int]:
-    """Run one question. After a passing provider problem, wait and retry (at most twice).
+    """Run one question. After a temporary provider problem, wait and retry (at most twice).
 
-    That is HTTP 429, 500, 503 or 504, or a network timeout or connection error.
+    See evals/provider_errors.py for which errors count as temporary.
     """
     retries = 0
     while True:
@@ -240,14 +234,17 @@ def rate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def is_provider_error(row: dict[str, Any]) -> bool:
-    """True when the run ended with failed_provider_error, so no answer was there to mark."""
-    return row["result"] is not None and row["result"]["status"] == "failed_provider_error"
+def is_excluded(row: dict[str, Any]) -> bool:
+    return provider_error_kind(row) == "excluded"
+
+
+def is_rejected(row: dict[str, Any]) -> bool:
+    return provider_error_kind(row) == "rejected"
 
 
 def rate_excluding_provider_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """The pass rate without provider errors, always with the number left out."""
-    kept = [r for r in rows if not is_provider_error(r)]
+    """The pass rate without temporary provider errors, always with the number left out."""
+    kept = [r for r in rows if not is_excluded(r)]
     return {**rate(kept), "excluded": len(rows) - len(kept)}
 
 
@@ -264,6 +261,16 @@ def is_unstable(attempts: list[dict[str, Any]]) -> bool:
     return len({bool(r["passed"]) for r in attempts}) > 1
 
 
+def _error_list(
+    grouped: dict[str, list[dict[str, Any]]], wanted: Callable[[dict[str, Any]], bool]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """The question ids with such an attempt, and each attempt with its error text, so a
+    person can check them by eye."""
+    found = [r for attempts in grouped.values() for r in attempts if wanted(r)]
+    details = [{"id": r["id"], "repeat": r["repeat"], "error": r["result"]["error"]} for r in found]
+    return list(dict.fromkeys(r["id"] for r in found)), details
+
+
 def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
     results = [r["result"] for r in rows if r["result"] is not None]
     costs = [r["est_cost_usd"] for r in results]
@@ -272,6 +279,8 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
 
     tricks = [r for r in rows if r["type"] == "trick"]
     grouped = group_by_id(rows)
+    excluded_ids, excluded = _error_list(grouped, is_excluded)
+    rejected_ids, rejected = _error_list(grouped, is_rejected)
     return {
         "mock": mock,
         "questions": len(grouped),
@@ -280,16 +289,12 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
         "overall": rate(rows),
         "by_type": {t: rate([r for r in rows if r["type"] == t]) for t in TYPES},
         "excluding_provider_errors": rate_excluding_provider_errors(rows),
-        "provider_error_ids": [
-            i for i, attempts in grouped.items() if any(map(is_provider_error, attempts))
-        ],
-        # With the error text, so a person can check each excluded attempt by eye.
-        "provider_errors": [
-            {"id": r["id"], "repeat": r["repeat"], "error": r["result"]["error"]}
-            for attempts in grouped.values()
-            for r in attempts
-            if is_provider_error(r)
-        ],
+        # Left out of the rate above.
+        "provider_error_ids": excluded_ids,
+        "provider_errors": excluded,
+        # Counted as failures in both rates.
+        "provider_rejected_ids": rejected_ids,
+        "provider_rejected": rejected,
         "per_question": {
             i: {"passed": sum(r["passed"] for r in a), "runs": len(a)} for i, a in grouped.items()
         },
@@ -323,6 +328,14 @@ def _num(value: float | None, digits: int = 0) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
 
+def _error_lines(errors: list[dict[str, Any]], repeated: bool) -> list[str]:
+    lines = []
+    for e in errors:
+        run_note = f" (run {e['repeat']})" if repeated else ""
+        lines.append(f"- {e['id']}{run_note}: {e['error'] or 'no error text'}")
+    return lines or ["- none"]
+
+
 def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
     lines: list[str] = []
     if summary["mock"]:
@@ -353,11 +366,9 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "## Provider errors",
         "",
     ]
-    for e in summary["provider_errors"]:
-        run_note = f" (run {e['repeat']})" if repeated else ""
-        lines.append(f"- {e['id']}{run_note}: {e['error'] or 'no error text'}")
-    if not summary["provider_errors"]:
-        lines.append("- none")
+    lines += _error_lines(summary["provider_errors"], repeated)
+    lines += ["", "## Provider rejected requests", ""]
+    lines += _error_lines(summary["provider_rejected"], repeated)
     per_question = summary["per_question"]
     lines += ["", "## Passed runs per question", ""]
     lines += [f"- {i}: {n['passed']}/{n['runs']}" for i, n in per_question.items()]

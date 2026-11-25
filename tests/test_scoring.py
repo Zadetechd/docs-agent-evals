@@ -185,9 +185,39 @@ def cause(q, result):
     return suggest_cause(q, result, score(q, result))
 
 
-def test_cause_provider_error_comes_first():
+def provider_failure(error):
     result = make_result(status="failed_provider_error", final=False, retrieved=())
-    assert cause(make_q(), result) == "provider_error"
+    return result.model_copy(update={"error": error})
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Gemini API error (HTTP 429 RESOURCE_EXHAUSTED): slow down.",
+        "Gemini API error (HTTP 500)",
+        "Gemini API error (HTTP 503)",
+        "Gemini API error (HTTP 504)",
+        "Claude API error (HTTP 529).",
+        "Gemini network error (ReadTimeout).",
+        "Claude network error (APIConnectionError).",
+    ],
+)
+def test_cause_temporary_provider_error_comes_first(error):
+    assert cause(make_q(), provider_failure(error)) == "provider_error"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT): see (HTTP 503).",
+        "Gemini API error (HTTP 401)",
+        "Claude API error (HTTP 403).",
+        "Claude API error (HTTP 404).",
+        None,
+    ],
+)
+def test_cause_other_provider_errors_are_rejections(error):
+    assert cause(make_q(), provider_failure(error)) == "provider_rejected"
 
 
 @pytest.mark.parametrize("kind", ["lookup", "unanswerable"])
@@ -253,3 +283,4 @@ def test_ambiguous_question_is_never_suggested():
     assert "ambiguous_question" not in CAUSES
     assert "step_limit" in CAUSES
     assert "internal_error" in CAUSES
+    assert "provider_rejected" in CAUSES

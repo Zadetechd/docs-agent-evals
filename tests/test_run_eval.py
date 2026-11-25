@@ -13,6 +13,7 @@ from app.tools import ToolOutcome
 from evals import run_eval as run_eval_module
 from evals.compare import main as compare_main
 from evals.dataset import DatasetError, Question
+from evals.provider_errors import provider_error_kind
 from evals.run_eval import RETRY_WAITS, fingerprint_folder, run_eval
 from tests.conftest import make_settings
 from tests.test_scoring import make_q, make_result
@@ -209,7 +210,7 @@ def test_summary_numbers_and_markdown(tmp_path, files):
 def one_provider_error(question, settings, chunk_set):
     """T01's run dies at the provider, the others answer (so U01 is an agent failure)."""
     if question == "trick?":
-        return provider_error("Gemini API error (HTTP 400 INVALID_ARGUMENT)"), AgentTrace()
+        return provider_error("Gemini API error (HTTP 503 UNAVAILABLE)"), AgentTrace()
     return make_result(), AgentTrace()
 
 
@@ -233,8 +234,9 @@ def test_summary_shows_both_pass_rates_and_lists_provider_errors(tmp_path, files
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "| Overall | 1/3 (33%) |" in md
     assert "- Overall: 1/2 (50%), 1 excluded" in md
-    error = "Gemini API error (HTTP 400 INVALID_ARGUMENT)"
+    error = "Gemini API error (HTTP 503 UNAVAILABLE)"
     assert f"## Provider errors\n\n- T01: {error}\n" in md
+    assert "## Provider rejected requests\n\n- none\n" in md
     assert summary["provider_errors"] == [{"id": "T01", "repeat": 1, "error": error}]
 
 
@@ -260,6 +262,70 @@ def test_internal_errors_are_counted_as_failures_and_never_excluded(tmp_path, fi
     assert {r["cause_suggested"] for r in read_rows(run_dir)} == {"internal_error"}
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT): bad request.",
+        "Gemini API error (HTTP 401 UNAUTHENTICATED)",
+        "Gemini API error (HTTP 403 PERMISSION_DENIED)",
+        "Gemini API error (HTTP 404 NOT_FOUND)",
+        "Claude API error (HTTP 401).",
+        "Gemini API error (HTTP 502)",
+        "Gemini API error (HTTP 529)",
+    ],
+)
+def test_rejected_requests_count_as_failures_and_are_listed_apart(tmp_path, files, error):
+    def rejected(question, settings, chunk_set):
+        if question == "trick?":
+            return provider_error(error), AgentTrace()
+        return make_result(), AgentTrace()
+
+    waits = []
+    run_dir = run(
+        tmp_path, files, agent_fn=rejected, qs=provider_error_questions(), sleep=waits.append
+    )
+    assert waits == []
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["excluding_provider_errors"]["total"] == 3
+    assert summary["excluding_provider_errors"]["excluded"] == 0
+    assert summary["provider_errors"] == []
+    assert summary["provider_rejected_ids"] == ["T01"]
+    assert summary["provider_rejected"] == [{"id": "T01", "repeat": 1, "error": error}]
+    md = (run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "## Provider errors\n\n- none\n" in md
+    assert f"## Provider rejected requests\n\n- T01: {error}\n" in md
+    row = read_rows(run_dir)[2]
+    assert row["passed"] is False and row["result"]["status"] == "failed_provider_error"
+    assert row["cause_suggested"] == "provider_rejected"
+
+
+def test_a_temporary_error_that_turns_into_a_rejection_is_not_excluded(tmp_path, files):
+    calls = []
+
+    def busy_then_rejected(question, settings, chunk_set):
+        calls.append(1)
+        code = "503 UNAVAILABLE" if len(calls) == 1 else "403 PERMISSION_DENIED"
+        return provider_error(f"Gemini API error (HTTP {code})"), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=busy_then_rejected, qs=questions()[:1])
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert len(calls) == 2
+    assert summary["excluding_provider_errors"]["excluded"] == 0
+    assert summary["provider_rejected_ids"] == ["L01"]
+
+
+@pytest.mark.parametrize("retries, kind", [(0, "not_retried"), (1, "not_retried"), (2, "excluded")])
+def test_a_temporary_error_is_excluded_only_after_every_retry(retries, kind):
+    row = {
+        "retries": retries,
+        "result": {
+            "status": "failed_provider_error",
+            "error": "Gemini API error (HTTP 504 DEADLINE_EXCEEDED): too slow.",
+        },
+    }
+    assert provider_error_kind(row) == kind
+
+
 def test_summary_says_none_when_there_are_no_provider_errors(tmp_path, files):
     run_dir = run(tmp_path, files)
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
@@ -269,7 +335,7 @@ def test_summary_says_none_when_there_are_no_provider_errors(tmp_path, files):
 
 def test_every_run_a_provider_error_gives_no_rate(tmp_path, files):
     def down(question, settings, chunk_set):
-        return provider_error("Gemini API error (HTTP 400 INVALID_ARGUMENT)"), AgentTrace()
+        return provider_error("Gemini API error (HTTP 503 UNAVAILABLE)"), AgentTrace()
 
     run_dir = run(tmp_path, files, agent_fn=down)
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
@@ -400,6 +466,7 @@ def test_each_passing_error_is_retried_and_can_recover(tmp_path, files, status):
         "Gemini network error (ConnectError).",
         "Claude network error (APITimeoutError).",
         "Claude API error (HTTP 503).",
+        "Claude API error (HTTP 529).",
         # The message the embedding step inside search gives after its own retries.
         "Gemini rate limit (HTTP 429): gave up after 3 retries.",
     ],
@@ -541,7 +608,7 @@ def test_repeat_lists_which_runs_were_provider_errors(tmp_path, files):
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "- Overall: 2/4 (50%), 2 excluded" in md
     for number in (1, 2):
-        assert f"- T01 (run {number}): Gemini API error (HTTP 400 INVALID_ARGUMENT)\n" in md
+        assert f"- T01 (run {number}): Gemini API error (HTTP 503 UNAVAILABLE)\n" in md
     assert "## Unstable questions\n\n- none\n" in md
 
 
@@ -682,8 +749,27 @@ def test_compare_shows_both_overall_rows(tmp_path, files, capsys):
         "| overall excluding provider errors | 1/2 (50%), 1 excluded | "
         "2/3 (67%), 0 excluded | +17 pts |"
     ) in out
-    assert "Provider errors in A: T01" in out
-    assert "Provider errors in B: none" in out
+    assert "Provider errors (excluded) in A: T01" in out
+    assert "Provider errors (excluded) in B: none" in out
+    assert "Provider rejected requests in A: none" in out
+    assert "not retried to the limit" not in out
+
+
+def test_compare_counts_an_old_unretried_error_as_a_failure_and_says_so(tmp_path, files, capsys):
+    qs = provider_error_questions()
+    run_a = run(tmp_path / "a", files, agent_fn=one_provider_error, qs=qs)
+    run_b = run(tmp_path / "b", files, qs=qs)
+    # An older report: the error was temporary but the runner did not retry it then.
+    old_rows = read_rows(run_a)
+    old_rows[2]["retries"] = 0
+    (run_a / "results.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in old_rows), encoding="utf-8"
+    )
+    assert compare_main([str(run_a), str(run_b)]) == 0
+    out = capsys.readouterr().out
+    assert "| overall excluding provider errors | 1/3 (33%), 0 excluded |" in out
+    assert "Provider errors (excluded) in A: none" in out
+    assert "not retried to the limit (counted as failures) in A: T01" in out
 
 
 def test_compare_refuses_when_the_questions_file_differs(tmp_path, files, capsys):

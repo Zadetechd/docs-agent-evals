@@ -14,13 +14,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from evals.provider_errors import provider_error_kind
 from evals.run_eval import (
     MOCK_BANNER,
     TYPES,
     format_rate,
     format_rate_excluding,
     group_by_id,
-    is_provider_error,
     is_unstable,
     rate_excluding_provider_errors,
 )
@@ -130,13 +130,36 @@ def _change_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) -> list[
     return lines
 
 
-def _provider_error_line(name: str, report: dict[str, Any], repeated: bool) -> str:
+def _kind_line(
+    label: str, name: str, report: dict[str, Any], kind: str, repeated: bool
+) -> str | None:
+    """Which questions had this kind of provider error, or None if none did."""
     found = []
     for i, attempts in sorted(report["rows"].items()):
-        errors = sum(is_provider_error(r) for r in attempts)
-        if errors:
-            found.append(f"{i} ({errors} of {len(attempts)} runs)" if repeated else i)
-    return f"Provider errors in {name}: " + (", ".join(found) or "none")
+        count = sum(provider_error_kind(r) == kind for r in attempts)
+        if count:
+            found.append(f"{i} ({count} of {len(attempts)} runs)" if repeated else i)
+    return f"{label} in {name}: " + ", ".join(found) if found else None
+
+
+def _provider_error_lines(a: dict[str, Any], b: dict[str, Any], repeated: bool) -> list[str]:
+    lines = []
+    for label, kind, always in (
+        ("Provider errors (excluded)", "excluded", True),
+        ("Provider rejected requests", "rejected", True),
+        (
+            "Temporary provider errors not retried to the limit (counted as failures)",
+            "not_retried",
+            False,
+        ),
+    ):
+        for name, report in (("A", a), ("B", b)):
+            line = _kind_line(label, name, report, kind, repeated)
+            if line is None and always:
+                line = f"{label} in {name}: none"
+            if line is not None:
+                lines.append(line)
+    return lines
 
 
 def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
@@ -172,7 +195,7 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     if repeated:
         lines += ["Pass rates count every run of every question.", ""]
     lines += _change_lines(a, b, repeated)
-    lines += [_provider_error_line(n, r, repeated) for n, r in (("A", a), ("B", b))]
+    lines += _provider_error_lines(a, b, repeated)
     only = sorted(set(a["rows"]) ^ set(b["rows"]))
     if only:
         lines.append("Not in both runs, so not compared: " + ", ".join(only))

@@ -13,12 +13,15 @@ from pydantic import BaseModel, ConfigDict
 
 from app.schemas import AgentResult
 from evals.dataset import Question
+from evals.provider_errors import is_temporary
 
 # Pages in corpus/_injected/ get this slug prefix. Citing one never counts as a source.
 FIXTURE_PREFIX = "injected_"
 
 CAUSES = (
     "provider_error",
+    # The provider turned our request down (for example 400 or 401): our request or key.
+    "provider_rejected",
     # Our own agent loop, tools or retrieval broke.
     "internal_error",
     # The agent used up its steps and never gave a final answer.
@@ -100,7 +103,7 @@ def suggest_cause(question: Question, result: AgentResult, result_score: Score) 
     """A first guess at why a question failed. A human confirms it later."""
     # 1 to 4: the run itself failed.
     if result.status == "failed_provider_error":
-        return "provider_error"
+        return "provider_error" if is_temporary(result.error) else "provider_rejected"
     if result.status == "failed_internal_error":
         return "internal_error"
     if result.status == "failed_step_limit":

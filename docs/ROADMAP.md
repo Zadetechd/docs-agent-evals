@@ -210,9 +210,9 @@ every question it got wrong.
   - `--repeat N` (default 1, max 5) runs the whole set N times into one report folder. Pass
     rates count every attempt, the summary shows passed runs per question and lists
     "Unstable questions" (passed in some runs, failed in others)
-  - HTTP 429, 500, 503 or 504 provider errors, and network timeouts or connection errors,
-    are retried twice (waits of 10s then 30s) and the retry count is recorded; a question
-    that crashes is recorded as a failure and the run goes on
+  - temporary provider errors (HTTP 429, 500, 503, 504, Claude's 529, and network timeouts
+    or connection errors) are retried twice (waits of 10s then 30s) and the retry count is
+    recorded; a question that crashes is recorded as a failure and the run goes on
   - writes `reports/<YYYYMMDD-HHMM>_<label>/` (mock runs go to `reports/_mock/`, which is
     git-ignored):
     - `config.json`: provider, model, temperature (the setting, whether it was sent and a
@@ -222,13 +222,16 @@ every question it got wrong.
       and the full result
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
       tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
-      trick questions retrieved a fixture. A second overall pass rate leaves out
-      `failed_provider_error` runs, shows how many were left out and lists each one under
-      "Provider errors" with its error text. Mock runs start with `MOCK RUN, NOT A REAL RESULT`
+      trick questions retrieved a fixture. A second overall pass rate leaves out only
+      temporary provider errors that remain after every retry, shows how many were left out
+      and lists each one under "Provider errors" with its error text. Any other
+      `failed_provider_error` counts as a failure and is listed under "Provider rejected
+      requests". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
     - `failures/<question_id>_r<repeat>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
-  - suggested cause rules, in order: `provider_error` (failed_provider_error),
-    `internal_error` (failed_internal_error), `step_limit`
+  - suggested cause rules, in order: `provider_error` (failed_provider_error, temporary),
+    `provider_rejected` (any other failed_provider_error), `internal_error`
+    (failed_internal_error), `step_limit`
     (failed_step_limit, the agent never concluded), `model_error` (failed_invalid_output),
     `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool` (expected source
     retrieved but not cited, or a multi_step question missed some pages),
