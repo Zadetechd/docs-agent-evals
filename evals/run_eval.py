@@ -45,11 +45,12 @@ MOCK_BANNER = "MOCK RUN, NOT A REAL RESULT"
 TYPES = ("lookup", "multi_step", "unanswerable", "trick")
 
 # Waits before retry 1 and retry 2 when the provider has a passing problem: "slow down"
-# (429), an internal error (500), "busy" (503) or a deadline that ran out (504).
+# (429), an internal error (500), "busy" (503), a deadline that ran out (504), or a network
+# timeout or connection error on the way there.
 RETRY_WAITS = (10, 30)
-# Only the code at the start of the reason counts. A number inside Google's message, such
-# as "at most 500 characters", must not cause a retry.
-_RETRYABLE = re.compile(r"\(HTTP (429|500|503|504)\b")
+# Only the start of the reason counts, before its first colon. Text inside Google's
+# message, such as "at most 500 characters", must not cause a retry.
+_RETRYABLE = re.compile(r"^[^:]*\(HTTP (429|500|503|504)\b|^(Gemini|Claude) network error \(")
 PREVIEW_CHARS = 300
 # Most times the whole question set may run in one report. Each run costs time and money.
 MAX_REPEAT = 5
@@ -116,7 +117,10 @@ def ask_with_retries(
     agent_fn: AgentFn,
     sleep: Callable[[float], None],
 ) -> tuple[AgentResult, AgentTrace, int]:
-    """Run one question. On HTTP 429, 500, 503 or 504, wait and retry (at most twice)."""
+    """Run one question. After a passing provider problem, wait and retry (at most twice).
+
+    That is HTTP 429, 500, 503 or 504, or a network timeout or connection error.
+    """
     retries = 0
     while True:
         result, trace = agent_fn(question.question, settings, chunk_set)

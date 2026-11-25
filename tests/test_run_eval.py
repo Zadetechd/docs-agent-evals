@@ -2,10 +2,12 @@
 
 import json
 
+import httpx2
 import pytest
 
 from app import agent as agent_module
 from app.agent import AgentTrace, run_agent_with_trace
+from app.providers.gemini import GeminiProvider
 from app.providers.mock import MockProvider
 from app.tools import ToolOutcome
 from evals import run_eval as run_eval_module
@@ -394,10 +396,58 @@ def test_each_passing_error_is_retried_and_can_recover(tmp_path, files, status):
 @pytest.mark.parametrize(
     "error",
     [
+        "Gemini network error (ReadTimeout).",
+        "Gemini network error (ConnectError).",
+        "Claude network error (APITimeoutError).",
+        "Claude API error (HTTP 503).",
+        # The message the embedding step inside search gives after its own retries.
+        "Gemini rate limit (HTTP 429): gave up after 3 retries.",
+    ],
+)
+def test_network_errors_are_retried_like_503(tmp_path, files, error):
+    def down(question, settings, chunk_set):
+        return provider_error(error), AgentTrace()
+
+    waits = []
+    run_dir = run(tmp_path, files, agent_fn=down, qs=questions()[:1], sleep=waits.append)
+    assert waits == [10, 30]
+    row = read_rows(run_dir)[0]
+    assert row["retries"] == 2 and row["passed"] is False
+    assert row["cause_suggested"] == "provider_error"
+
+
+@pytest.mark.parametrize("exc_name", ["ReadTimeout", "ConnectError"])
+def test_a_real_network_error_is_retried_from_the_provider_to_the_runner(tmp_path, files, exc_name):
+    """The whole path: SDK exception, provider, agent status, then the retry rule."""
+    calls = []
+
+    class Models:
+        def generate_content(self, **kwargs):
+            calls.append(1)
+            raise getattr(httpx2, exc_name)("secret host")
+
+    class Client:
+        models = Models()
+
+    def agent(question, settings, chunk_set):
+        provider = GeminiProvider("not-a-real-key", "m", client=Client())
+        return run_agent_with_trace(question, settings, provider, chunk_set)
+
+    waits = []
+    run_dir = run(tmp_path, files, agent_fn=agent, qs=questions()[:1], sleep=waits.append)
+    assert waits == [10, 30] and len(calls) == 3
+    result = read_rows(run_dir)[0]["result"]
+    assert result["status"] == "failed_provider_error"
+    assert result["error"] == f"Gemini network error ({exc_name})."
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
         "Gemini API error (HTTP 400 INVALID_ARGUMENT)",
         "Gemini API error (HTTP 400 INVALID_ARGUMENT): use at most 500 characters.",
         "Gemini API error (HTTP 501 NOT_IMPLEMENTED)",
-        "Gemini request failed (ReadTimeout).",
+        "Gemini API error (HTTP 400 INVALID_ARGUMENT): upstream said (HTTP 503).",
     ],
 )
 def test_other_provider_errors_are_not_retried(tmp_path, files, error):

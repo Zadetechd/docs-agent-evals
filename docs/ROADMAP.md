@@ -210,9 +210,9 @@ every question it got wrong.
   - `--repeat N` (default 1, max 5) runs the whole set N times into one report folder. Pass
     rates count every attempt, the summary shows passed runs per question and lists
     "Unstable questions" (passed in some runs, failed in others)
-  - HTTP 429, 500, 503 or 504 provider errors are retried twice (waits of 10s then 30s) and
-    the retry count is recorded; a question that crashes is recorded as a failure and the run
-    goes on
+  - HTTP 429, 500, 503 or 504 provider errors, and network timeouts or connection errors,
+    are retried twice (waits of 10s then 30s) and the retry count is recorded; a question
+    that crashes is recorded as a failure and the run goes on
   - writes `reports/<YYYYMMDD-HHMM>_<label>/` (mock runs go to `reports/_mock/`, which is
     git-ignored):
     - `config.json`: provider, model, temperature (the setting, whether it was sent and a
