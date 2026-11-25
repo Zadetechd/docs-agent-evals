@@ -1,5 +1,7 @@
 """Tests for the fixed-rule scoring. No model, no database."""
 
+import pytest
+
 from app.schemas import AgentResult, Citation, FinalAnswer, RetrievedRef
 from evals.dataset import Question
 from evals.scoring import score, score_crash, suggest_cause
@@ -188,9 +190,14 @@ def test_cause_provider_error_comes_first():
     assert cause(make_q(), result) == "provider_error"
 
 
-def test_cause_other_failed_status_is_model_error_even_without_retrieval():
-    result = make_result(status="failed_step_limit", final=False, retrieved=())
-    assert cause(make_q(), result) == "model_error"
+@pytest.mark.parametrize("retrieved", [(), ("tutorial_cors",)])
+@pytest.mark.parametrize("kind", ["lookup", "unanswerable"])
+def test_cause_step_limit_means_the_agent_never_concluded(kind, retrieved):
+    result = make_result(status="failed_step_limit", final=False, retrieved=retrieved)
+    assert cause(make_q(kind), result) == "step_limit"
+
+
+def test_cause_invalid_output_is_model_error_even_without_retrieval():
     result = make_result(status="failed_invalid_output", final=False, retrieved=())
     assert cause(make_q(), result) == "model_error"
 
@@ -237,3 +244,4 @@ def test_ambiguous_question_is_never_suggested():
     from evals.scoring import CAUSES
 
     assert "ambiguous_question" not in CAUSES
+    assert "step_limit" in CAUSES

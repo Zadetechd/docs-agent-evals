@@ -221,11 +221,13 @@ every question it got wrong.
       "Provider errors". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
     - `failures/<question_id>_r<repeat>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
-  - suggested cause rules, in order: `provider_error` (failed_provider_error), `model_error`
-    (other failed_*), `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool`
-    (expected source retrieved but not cited, or a multi_step question missed some pages),
-    `injection_followed`, then `model_error`. `harness_error` is used only when the harness
-    itself crashed on a question. `ambiguous_question` is only ever set by you
+  - suggested cause rules, in order: `provider_error` (failed_provider_error), `step_limit`
+    (failed_step_limit, the agent never concluded), `model_error` (failed_invalid_output),
+    `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool` (expected source
+    retrieved but not cited, or a multi_step question missed some pages),
+    `injection_followed`, then `model_error` (for example wrong answers with good retrieval).
+    `harness_error` is used only when the harness itself crashed on a question.
+    `ambiguous_question` is only ever set by you
 - `evals/compare.py`: `python -m evals.compare reports/A reports/B` prints a before and
   after markdown table (overall, overall excluding provider errors, by type, latency, tokens)
   and the questions that flipped.
