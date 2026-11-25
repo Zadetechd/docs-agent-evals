@@ -276,6 +276,47 @@ def test_three_invalid_outputs_fail(stub_tools):
     assert result.final is None
 
 
+EMPTY = EmptyReplyError("Gemini returned an empty reply.")
+
+
+@pytest.mark.parametrize("empties", [1, 2])
+def test_an_empty_reply_is_retried_and_can_recover(stub_tools, empties):
+    script = [tool("search_docs", {"query": "q"}), *[EMPTY] * empties, text(final_json())]
+    provider = FakeProvider(script)
+    result = run(provider)
+    assert result.status == "answered"
+    assert result.steps == 2 + empties
+    retry = provider.seen_messages[2]
+    # Nothing is added for the empty reply itself, only the note asking again.
+    assert [m["role"] for m in retry] == ["user", "assistant", "tool", "user"]
+    assert retry[-1]["text"].startswith("Gemini returned an empty reply. Reply again with JSON")
+
+
+def test_three_empty_replies_fail(stub_tools):
+    provider = FakeProvider([EMPTY, EMPTY, EMPTY, text(final_json())])
+    result = run(provider)
+    assert result.status == "failed_invalid_output"
+    assert provider.calls == 3
+    assert result.error == (
+        "Final answer still invalid after 2 retries: Gemini returned an empty reply."
+    )
+
+
+def test_empty_and_malformed_replies_share_the_two_retries(stub_tools):
+    provider = FakeProvider([EMPTY, text("not json"), EMPTY, text(final_json())])
+    result = run(provider)
+    assert result.status == "failed_invalid_output"
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("bad", [EMPTY, text("not json")])
+def test_a_bad_reply_on_the_last_step_ends_the_same_way(stub_tools, bad):
+    assert run(FakeProvider([bad]), max_agent_steps=1).status == "failed_step_limit"
+    forced = run(FakeProvider([bad]), max_agent_steps=1, force_final_step=True)
+    assert forced.status == "failed_invalid_output"
+    assert forced.error.startswith("Invalid final answer on the last step: ")
+
+
 def test_answered_with_zero_citations_rejected(stub_tools):
     bad = final_json(citations=[])
     provider = FakeProvider([text(bad), text(bad), text(bad)])
@@ -412,7 +453,6 @@ def test_fatal_tool_error_gives_clean_failure(monkeypatch):
             ProviderClientError("Gemini call failed inside our code (KeyError)."),
             "failed_internal_error",
         ),
-        (EmptyReplyError("Gemini returned an empty reply."), "failed_invalid_output"),
     ],
 )
 def test_each_model_call_failure_gets_its_own_status(error, status):

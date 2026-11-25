@@ -278,8 +278,10 @@ def run_agent_with_trace(
             if forced:
                 messages.append(user_message(FINAL_STEP_MESSAGE))
             offered = [] if forced else specs
+            reply: ProviderReply | None = None
+            empty_reply = ""
             try:
-                reply: ProviderReply = provider.next_step(system_prompt, messages, offered)
+                reply = provider.next_step(system_prompt, messages, offered)
             except ProviderError as exc:
                 # Provider messages are safe to show by contract (see ProviderError). The
                 # cleaning in finish() is a second guard: one line, no keys, short.
@@ -289,16 +291,18 @@ def run_agent_with_trace(
                 logger.error("Provider call failed at step %d: %s", totals["steps"], reason)
                 return finish("failed_provider_error", error=reason)
             except EmptyReplyError as exc:
-                # The provider worked. The model just gave us nothing we can use.
-                return finish("failed_invalid_output", error=str(exc))
+                # The provider worked. The model just gave us nothing we can use, which is
+                # handled below like any other invalid answer, with the same retries.
+                empty_reply = str(exc)
             except ProviderClientError as exc:
                 logger.error("Our code failed at step %d: %s", totals["steps"], exc)
                 return finish("failed_internal_error", error=str(exc))
-            totals["in"] += reply.input_tokens
-            totals["out"] += reply.output_tokens
-            totals["think"] += reply.thinking_tokens
+            if reply is not None:
+                totals["in"] += reply.input_tokens
+                totals["out"] += reply.output_tokens
+                totals["think"] += reply.thinking_tokens
 
-            if reply.tool_call is not None:
+            if reply is not None and reply.tool_call is not None:
                 call = reply.tool_call
                 call_id = f"call_{totals['steps']}"
                 if forced:
@@ -361,8 +365,11 @@ def run_agent_with_trace(
                 messages.append(tool_message(call_id, call.name, _tool_text(outcome)))
                 continue
 
-            text = reply.text or ""
-            final, problem = _check_final(text, ctx.seen_chunks)
+            text = (reply.text or "") if reply is not None else ""
+            if reply is None:
+                final, problem = None, empty_reply
+            else:
+                final, problem = _check_final(text, ctx.seen_chunks)
             if final is not None:
                 return finish("refused" if final.refused else "answered", final)
             problem = problem or "Your reply was not valid."
@@ -378,7 +385,9 @@ def run_agent_with_trace(
                     error=f"Invalid final answer on the last step: {problem}",
                 )
             retries_used += 1
-            messages.append(assistant_text(text, reply.raw))
+            # An empty reply has nothing to put in the history, only the note about it.
+            if reply is not None:
+                messages.append(assistant_text(text, reply.raw))
             messages.append(user_message(_feedback(problem)))
 
         return finish(

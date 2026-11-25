@@ -120,7 +120,8 @@ steps so it can never loop forever, and everything it does is written to a log.
   - every step: call provider, run tool or check final answer
   - final answer must parse as `ModelAnswer` AND every citation must be a chunk this run
     actually saw. If not: tell the model what was wrong and retry, max 2 retries, then
-    `failed_invalid_output`
+    `failed_invalid_output`. An empty model reply uses the same 2 retries. Every retry is
+    also one of the `MAX_AGENT_STEPS` steps
   - stop at `MAX_AGENT_STEPS` with `failed_step_limit`
   - setting `FORCE_FINAL_STEP` (default false, recorded in config.json and on every
     `AgentResult`): on the last allowed step the model gets no tool definitions and a message
@@ -129,7 +130,7 @@ steps so it can never loop forever, and everything it does is written to a log.
   - provider failures only (an HTTP error from the API, or a network timeout or connection
     error reaching it) give `failed_provider_error`, not a crash. Anything unexpected in our
     own loop, tools or retrieval, including an incomplete chunk set, gives
-    `failed_internal_error`. An empty model reply gives `failed_invalid_output`
+    `failed_internal_error`
 - `app/pricing.py`: price per 1M input and output tokens per model, with the date and URL
   you copied them from. Unknown model means cost is `None`, never a guess.
 - `app/run_log.py`: appends one JSON line per run to `logs/runs.jsonl` (question,
