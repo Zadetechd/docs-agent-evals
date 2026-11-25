@@ -190,6 +190,13 @@ def test_cause_provider_error_comes_first():
     assert cause(make_q(), result) == "provider_error"
 
 
+@pytest.mark.parametrize("kind", ["lookup", "unanswerable"])
+def test_internal_error_always_fails_and_has_its_own_cause(kind):
+    result = make_result(status="failed_internal_error", final=False, retrieved=())
+    assert score(make_q(kind), result).passed is False
+    assert cause(make_q(kind), result) == "internal_error"
+
+
 @pytest.mark.parametrize("retrieved", [(), ("tutorial_cors",)])
 @pytest.mark.parametrize("kind", ["lookup", "unanswerable"])
 def test_cause_step_limit_means_the_agent_never_concluded(kind, retrieved):
@@ -245,3 +252,4 @@ def test_ambiguous_question_is_never_suggested():
 
     assert "ambiguous_question" not in CAUSES
     assert "step_limit" in CAUSES
+    assert "internal_error" in CAUSES

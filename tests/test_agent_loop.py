@@ -7,7 +7,7 @@ import logging
 import pytest
 
 from app import agent as agent_module
-from app import pricing
+from app import pricing, retrieval
 from app.agent import (
     SYSTEM_PROMPT,
     SYSTEM_PROMPT_V2,
@@ -15,9 +15,16 @@ from app.agent import (
     run_agent,
     run_agent_with_trace,
 )
-from app.embeddings import HashEmbedder
-from app.providers.base import ProviderError, ProviderReply, ToolCall
+from app.embeddings import EmbeddingError, EmbeddingProviderError, HashEmbedder
+from app.providers.base import (
+    EmptyReplyError,
+    ProviderClientError,
+    ProviderError,
+    ProviderReply,
+    ToolCall,
+)
 from app.providers.mock import MockProvider
+from app.retrieval import ChunkSetIncompleteError
 from app.tools import FatalToolError, ToolOutcome
 from tests.conftest import make_settings
 
@@ -237,7 +244,7 @@ def test_never_raises_on_unexpected_exception(caplog):
     secret = "postgresql://user:hunter2@host/db"
     with caplog.at_level(logging.ERROR):
         result = run(FakeProvider([RuntimeError(secret)]))
-    assert result.status == "failed_provider_error"
+    assert result.status == "failed_internal_error"
     dumped = result.model_dump_json()
     assert "hunter2" not in dumped
     assert "Traceback" not in dumped
@@ -255,10 +262,55 @@ def test_fatal_tool_error_gives_clean_failure(monkeypatch):
 
     monkeypatch.setattr(agent_module, "run_tool", boom)
     result = run(FakeProvider([tool("search_docs", {"query": "q"}), text(final_json())]))
-    assert result.status == "failed_provider_error"
+    assert result.status == "failed_internal_error"
     assert result.final is None
     assert result.tool_calls[0].ok is False
     assert "embedder" in result.tool_calls[0].error
+
+
+@pytest.mark.parametrize(
+    "error, status",
+    [
+        (ProviderError("Gemini network error (ReadTimeout)."), "failed_provider_error"),
+        (
+            ProviderClientError("Gemini call failed inside our code (KeyError)."),
+            "failed_internal_error",
+        ),
+        (EmptyReplyError("Gemini returned an empty reply."), "failed_invalid_output"),
+    ],
+)
+def test_each_model_call_failure_gets_its_own_status(error, status):
+    result = run(FakeProvider([error]))
+    assert result.status == status
+    assert result.error == str(error)
+
+
+@pytest.mark.parametrize(
+    "target, failure, status",
+    [
+        ("search", RuntimeError("secret"), "failed_internal_error"),
+        ("search", ChunkSetIncompleteError("Chunk set x is incomplete."), "failed_internal_error"),
+        (
+            "search",
+            EmbeddingProviderError("Gemini network error (ConnectError)."),
+            "failed_provider_error",
+        ),
+        ("search", EmbeddingError("Gemini returned an unusable vector."), "failed_internal_error"),
+    ],
+)
+def test_failures_inside_a_tool_end_the_run(monkeypatch, target, failure, status):
+    def broken(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(retrieval, target, broken)
+    provider = FakeProvider([tool("search_docs", {"query": "q"}), text(final_json(refused=True))])
+    result = run(provider)
+    # The model is not asked again, so a broken search can never become a "correct" refusal.
+    assert provider.calls == 1
+    assert result.status == status
+    assert result.final is None
+    assert result.tool_calls[0].ok is False
+    assert "secret" not in result.model_dump_json()
 
 
 class _OtherEmbedder(HashEmbedder):
@@ -277,7 +329,7 @@ def test_embedder_mismatch_gives_clean_failure(test_chunk_set):
         chunk_set=test_chunk_set,
         embedder=_OtherEmbedder(),
     )
-    assert result.status == "failed_provider_error"
+    assert result.status == "failed_internal_error"
     assert result.final is None
     assert provider.calls == 1
     error = result.tool_calls[0].error
@@ -477,7 +529,7 @@ def test_the_chosen_prompt_is_sent_to_the_model(version):
         ([text("not json")] * 3, "failed_invalid_output"),
         ([tool()] * 5, "failed_step_limit"),
         ([ProviderError("boom")], "failed_provider_error"),
-        ([RuntimeError("unexpected")], "failed_provider_error"),
+        ([RuntimeError("unexpected")], "failed_internal_error"),
     ],
 )
 def test_every_result_records_the_prompt_version(stub_tools, version, script, status):
@@ -563,7 +615,7 @@ def test_fatal_tool_error_reason(monkeypatch):
 
     monkeypatch.setattr(agent_module, "run_tool", boom)
     result = run(FakeProvider([tool("search_docs", {"query": "q"})]))
-    assert result.status == "failed_provider_error"
+    assert result.status == "failed_internal_error"
     assert result.error == "Chunk set x is incomplete (last ingest did not finish)."
 
 

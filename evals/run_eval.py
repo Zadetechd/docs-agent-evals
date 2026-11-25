@@ -268,7 +268,6 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
 
     tricks = [r for r in rows if r["type"] == "trick"]
     grouped = group_by_id(rows)
-    errors = {i: [r["repeat"] for r in a if is_provider_error(r)] for i, a in grouped.items()}
     return {
         "mock": mock,
         "questions": len(grouped),
@@ -277,8 +276,16 @@ def build_summary(rows: list[dict[str, Any]], mock: bool) -> dict[str, Any]:
         "overall": rate(rows),
         "by_type": {t: rate([r for r in rows if r["type"] == t]) for t in TYPES},
         "excluding_provider_errors": rate_excluding_provider_errors(rows),
-        "provider_error_ids": [i for i, repeats in errors.items() if repeats],
-        "provider_error_repeats": {i: repeats for i, repeats in errors.items() if repeats},
+        "provider_error_ids": [
+            i for i, attempts in grouped.items() if any(map(is_provider_error, attempts))
+        ],
+        # With the error text, so a person can check each excluded attempt by eye.
+        "provider_errors": [
+            {"id": r["id"], "repeat": r["repeat"], "error": r["result"]["error"]}
+            for attempts in grouped.values()
+            for r in attempts
+            if is_provider_error(r)
+        ],
         "per_question": {
             i: {"passed": sum(r["passed"] for r in a), "runs": len(a)} for i, a in grouped.items()
         },
@@ -342,14 +349,11 @@ def summary_markdown(summary: dict[str, Any], config: dict[str, Any]) -> str:
         "## Provider errors",
         "",
     ]
-    errors = summary["provider_error_repeats"]
-    if repeated:
-        lines += [
-            f"- {i} ({'run' if len(ns) == 1 else 'runs'} {', '.join(map(str, ns))})"
-            for i, ns in errors.items()
-        ] or ["- none"]
-    else:
-        lines += [f"- {i}" for i in errors] or ["- none"]
+    for e in summary["provider_errors"]:
+        run_note = f" (run {e['repeat']})" if repeated else ""
+        lines.append(f"- {e['id']}{run_note}: {e['error'] or 'no error text'}")
+    if not summary["provider_errors"]:
+        lines.append("- none")
     per_question = summary["per_question"]
     lines += ["", "## Passed runs per question", ""]
     lines += [f"- {i}: {n['passed']}/{n['runs']}" for i, n in per_question.items()]

@@ -231,7 +231,31 @@ def test_summary_shows_both_pass_rates_and_lists_provider_errors(tmp_path, files
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "| Overall | 1/3 (33%) |" in md
     assert "- Overall: 1/2 (50%), 1 excluded" in md
-    assert "## Provider errors\n\n- T01\n" in md
+    error = "Gemini API error (HTTP 400 INVALID_ARGUMENT)"
+    assert f"## Provider errors\n\n- T01: {error}\n" in md
+    assert summary["provider_errors"] == [{"id": "T01", "repeat": 1, "error": error}]
+
+
+def test_internal_errors_are_counted_as_failures_and_never_excluded(tmp_path, files):
+    calls = []
+
+    def broken(question, settings, chunk_set):
+        calls.append(1)
+        result = make_result(status="failed_internal_error", final=False)
+        return result.model_copy(update={"error": "Tool search_docs failed."}), AgentTrace()
+
+    run_dir = run(tmp_path, files, agent_fn=broken)
+    assert len(calls) == 3  # not retried
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["excluding_provider_errors"] == {
+        "passed": 0,
+        "total": 3,
+        "pass_rate": 0.0,
+        "excluded": 0,
+    }
+    assert summary["provider_errors"] == []
+    assert summary["status_counts"] == {"failed_internal_error": 3}
+    assert {r["cause_suggested"] for r in read_rows(run_dir)} == {"internal_error"}
 
 
 def test_summary_says_none_when_there_are_no_provider_errors(tmp_path, files):
@@ -459,11 +483,15 @@ def test_repeat_lists_which_runs_were_provider_errors(tmp_path, files):
     )
     summary = read_summary(run_dir)
     assert summary["provider_error_ids"] == ["T01"]
-    assert summary["provider_error_repeats"] == {"T01": [1, 2]}
+    assert [(e["id"], e["repeat"]) for e in summary["provider_errors"]] == [
+        ("T01", 1),
+        ("T01", 2),
+    ]
     assert summary["excluding_provider_errors"]["excluded"] == 2
     md = (run_dir / "summary.md").read_text(encoding="utf-8")
     assert "- Overall: 2/4 (50%), 2 excluded" in md
-    assert "- T01 (runs 1, 2)" in md
+    for number in (1, 2):
+        assert f"- T01 (run {number}): Gemini API error (HTTP 400 INVALID_ARGUMENT)\n" in md
     assert "## Unstable questions\n\n- none\n" in md
 
 

@@ -18,6 +18,8 @@ from typing import Any, Protocol
 
 from pydantic import SecretStr
 
+from app.network import is_network_error
+
 EMBEDDING_DIM = 768
 # Gemini accepts at most 100 texts per call. The real default is lower (see Settings),
 # because the free tier limits how many texts per minute you may send.
@@ -46,6 +48,10 @@ class EmbeddingError(Exception):
     ingest and search commands print this message in full. Any other error type prints
     only its class name.
     """
+
+
+class EmbeddingProviderError(EmbeddingError):
+    """The embedding API failed: an HTTP error, or a network timeout or connection error."""
 
 
 class Embedder(Protocol):
@@ -247,7 +253,7 @@ class GeminiEmbedder:
                     if retries >= len(RETRY_WAITS):
                         # `from None`: our own message only, so nothing from the request
                         # or the response can leak through the chained error.
-                        raise EmbeddingError(
+                        raise EmbeddingProviderError(
                             f"Gemini rate limit (HTTP 429): gave up after {retries} retries. "
                             "Try again later or lower EMBED_BATCH_SIZE."
                         ) from None
@@ -256,9 +262,13 @@ class GeminiEmbedder:
                     retries += 1
                     continue
                 code = _http_code(exc)
-                if code is None:
-                    raise  # not a Gemini API error: let the caller decide (class name only)
-                raise EmbeddingError(_describe_api_error(exc, code)) from None
+                if code is not None:
+                    raise EmbeddingProviderError(_describe_api_error(exc, code)) from None
+                if is_network_error(exc):
+                    raise EmbeddingProviderError(
+                        f"Gemini network error ({type(exc).__name__})."
+                    ) from None
+                raise  # our own problem: let the caller decide (class name only)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         out: list[list[float]] = []

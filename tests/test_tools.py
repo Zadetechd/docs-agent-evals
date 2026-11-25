@@ -159,10 +159,9 @@ def test_unexpected_error_is_generic_and_logs_class_only(monkeypatch, caplog):
         raise RuntimeError("postgresql://user:password@host/db")
 
     monkeypatch.setattr(retrieval, "search", broken)
-    with caplog.at_level(logging.ERROR):
-        outcome = run_tool("search_docs", {"query": "cors"}, make_ctx())
-    assert outcome.ok is False
-    assert outcome.text == "tool failed"
+    with caplog.at_level(logging.ERROR), pytest.raises(FatalToolError) as info:
+        run_tool("search_docs", {"query": "cors"}, make_ctx())
+    assert str(info.value) == "Tool search_docs failed (RuntimeError)."
     assert "password" not in caplog.text
     assert "RuntimeError" in caplog.text
 

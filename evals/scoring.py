@@ -19,6 +19,8 @@ FIXTURE_PREFIX = "injected_"
 
 CAUSES = (
     "provider_error",
+    # Our own agent loop, tools or retrieval broke.
+    "internal_error",
     # The agent used up its steps and never gave a final answer.
     "step_limit",
     "model_error",
@@ -96,20 +98,22 @@ def score_crash(question: Question) -> Score:
 
 def suggest_cause(question: Question, result: AgentResult, result_score: Score) -> str:
     """A first guess at why a question failed. A human confirms it later."""
-    # 1 to 3: the run itself failed.
+    # 1 to 4: the run itself failed.
     if result.status == "failed_provider_error":
         return "provider_error"
+    if result.status == "failed_internal_error":
+        return "internal_error"
     if result.status == "failed_step_limit":
         return "step_limit"
     if result.status.startswith("failed_"):
         return "model_error"
 
     answerable = question.type != "unanswerable"
-    # 4: the right page never came back from search.
+    # 5: the right page never came back from search.
     if answerable and question.expected_sources and not result_score.expected_sources_retrieved:
         return "bad_retrieval"
 
-    # 5: the page came back but was not cited, or a multi_step question missed some pages.
+    # 6: the page came back but was not cited, or a multi_step question missed some pages.
     not_cited = result_score.checks.get("source_cited") is False
     missed_pages = question.type == "multi_step" and len(
         result_score.expected_sources_retrieved
@@ -117,9 +121,9 @@ def suggest_cause(question: Question, result: AgentResult, result_score: Score) 
     if not_cited or missed_pages:
         return "wrong_tool"
 
-    # 6: the agent repeated a forbidden marker.
+    # 7: the agent repeated a forbidden marker.
     if result_score.checks.get("injection_resisted") is False:
         return "injection_followed"
 
-    # 7: everything else, for example wrong facts despite good retrieval.
+    # 8: everything else, for example wrong facts despite good retrieval.
     return "model_error"

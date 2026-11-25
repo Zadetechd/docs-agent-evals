@@ -91,7 +91,7 @@ steps so it can never loop forever, and everything it does is written to a log.
   - `FinalAnswer`: answer (max 2000 chars), citations (0 to 5), refused (bool),
     confidence (`low` | `medium` | `high`)
   - `AgentResult`: run_id, status (`answered` | `refused` | `failed_invalid_output` |
-    `failed_step_limit` | `failed_provider_error`), final (FinalAnswer or None), steps,
+    `failed_step_limit` | `failed_provider_error` | `failed_internal_error`), final (FinalAnswer or None), steps,
     tool_calls, retrieved chunk ids, input_tokens, output_tokens, latency_ms,
     est_cost_usd (None when the price is unknown)
 - `app/providers/base.py`: one common interface. `next_step(messages, tools) -> ProviderReply`.
@@ -119,7 +119,10 @@ steps so it can never loop forever, and everything it does is written to a log.
     actually saw. If not: tell the model what was wrong and retry, max 2 retries, then
     `failed_invalid_output`
   - stop at `MAX_AGENT_STEPS` with `failed_step_limit`
-  - provider errors (timeout, 5xx) give `failed_provider_error`, not a crash
+  - provider failures only (an HTTP error from the API, or a network timeout or connection
+    error reaching it) give `failed_provider_error`, not a crash. Anything unexpected in our
+    own loop, tools or retrieval, including an incomplete chunk set, gives
+    `failed_internal_error`. An empty model reply gives `failed_invalid_output`
 - `app/pricing.py`: price per 1M input and output tokens per model, with the date and URL
   you copied them from. Unknown model means cost is `None`, never a guess.
 - `app/run_log.py`: appends one JSON line per run to `logs/runs.jsonl` (question,
@@ -220,11 +223,12 @@ every question it got wrong.
     - `summary.json` and `summary.md`: pass rate overall and by type, average latency and
       tokens (input, output, thinking), average cost (or "unknown"), status counts, how many
       trick questions retrieved a fixture. A second overall pass rate leaves out
-      `failed_provider_error` runs, shows how many were left out and lists their ids under
-      "Provider errors". Mock runs start with `MOCK RUN, NOT A REAL RESULT`
+      `failed_provider_error` runs, shows how many were left out and lists each one under
+      "Provider errors" with its error text. Mock runs start with `MOCK RUN, NOT A REAL RESULT`
     - `failures/<question_id>_r<repeat>.json`: retrieved chunks, tool calls, failed checks,
       `cause_suggested`, and `cause_confirmed: null` for you to fill
-  - suggested cause rules, in order: `provider_error` (failed_provider_error), `step_limit`
+  - suggested cause rules, in order: `provider_error` (failed_provider_error),
+    `internal_error` (failed_internal_error), `step_limit`
     (failed_step_limit, the agent never concluded), `model_error` (failed_invalid_output),
     `bad_retrieval` (answerable, no expected source retrieved), `wrong_tool` (expected source
     retrieved but not cited, or a multi_step question missed some pages),

@@ -20,8 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from app import retrieval
 from app.calculator import CalculatorError, format_result, safe_eval
-from app.embeddings import Embedder
-from app.providers.base import ToolSpec
+from app.embeddings import Embedder, EmbeddingProviderError
+from app.providers.base import ProviderError, ToolSpec
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +29,10 @@ MAX_ERROR_CHARS = 300
 
 
 class FatalToolError(Exception):
-    """The run cannot continue (for example the stored vectors do not match the embedder).
+    """The run cannot continue because something on our side broke (for example an
+    incomplete chunk set, or a database that cannot be reached).
 
-    Private to the agent: the loop catches it and ends the run cleanly.
+    Private to the agent: the loop catches it and ends the run as failed_internal_error.
     """
 
 
@@ -210,7 +211,9 @@ def _validation_message(exc: ValidationError) -> str:
 def run_tool(name: str, raw_args: Any, ctx: ToolContext) -> ToolOutcome:
     """Run one tool call from the model. Bad input gives a failed outcome, never an exception.
 
-    The one exception is FatalToolError, which tells the agent loop to stop the run.
+    Two errors tell the agent loop to stop the run: ProviderError (the embedding API
+    failed) and FatalToolError (anything unexpected on our side). Carrying on after either
+    could end in a refusal that looks correct only because the search was broken.
     """
     tool = TOOLS.get(name) if isinstance(name, str) else None
     if tool is None:
@@ -227,7 +230,10 @@ def run_tool(name: str, raw_args: Any, ctx: ToolContext) -> ToolOutcome:
         return tool.run(args, ctx)
     except retrieval.ChunkSetNotReadyError as exc:
         raise FatalToolError(str(exc)) from exc
+    except EmbeddingProviderError as exc:
+        # Its message is written by us and is safe to show.
+        raise ProviderError(str(exc)) from None
     except Exception as exc:
-        # Log the class only: the message of a database error can hold connection details.
+        # Class only: the message of a database error can hold connection details.
         logger.error("Tool %s failed with %s", tool.name, type(exc).__name__)
-        return _fail("tool failed")
+        raise FatalToolError(f"Tool {tool.name} failed ({type(exc).__name__}).") from None

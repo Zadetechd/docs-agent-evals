@@ -4,7 +4,16 @@ from typing import Any
 
 from pydantic import SecretStr
 
-from app.providers.base import Message, ProviderError, ProviderReply, ToolCall, ToolSpec
+from app.network import is_network_error
+from app.providers.base import (
+    EmptyReplyError,
+    Message,
+    ProviderClientError,
+    ProviderError,
+    ProviderReply,
+    ToolCall,
+    ToolSpec,
+)
 
 # Upper limit on the reply length. The final answer is short JSON (answer max 2000
 # chars), so 1024 tokens is enough and keeps cost and run time bounded.
@@ -76,11 +85,22 @@ class ClaudeProvider:
                 timeout=self._timeout_seconds,
             )
             return self._to_reply(response)
-        except ProviderError:
+        except EmptyReplyError:
             raise
         except Exception as exc:
-            # Only the class name: the message text may hold request details.
-            raise ProviderError(f"Claude request failed ({type(exc).__name__}).") from None
+            raise self._wrap_error(exc) from None
+
+    def _wrap_error(self, exc: Exception) -> Exception:
+        """Safe error saying whose failure it was. Only a class name or an HTTP code is
+        printed: the message text may hold request details."""
+        import anthropic
+
+        if isinstance(exc, anthropic.APIStatusError):
+            return ProviderError(f"Claude API error (HTTP {int(exc.status_code)}).")
+        # The SDK's connection error also covers its timeout error.
+        if isinstance(exc, anthropic.APIConnectionError) or is_network_error(exc):
+            return ProviderError(f"Claude network error ({type(exc).__name__}).")
+        return ProviderClientError(f"Claude call failed inside our code ({type(exc).__name__}).")
 
     def _to_reply(self, response: Any) -> ProviderReply:
         usage = getattr(response, "usage", None)
@@ -98,5 +118,5 @@ class ClaudeProvider:
 
         text = "".join(b.text for b in blocks if getattr(b, "type", None) == "text")
         if not text:
-            raise ProviderError("Claude returned an empty reply.")
+            raise EmptyReplyError("Claude returned an empty reply.")
         return ProviderReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)

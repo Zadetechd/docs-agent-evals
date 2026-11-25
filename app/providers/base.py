@@ -12,13 +12,26 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ProviderError(Exception):
-    """Any failure talking to a model (timeout, 5xx, bad key, odd reply).
+    """The model provider failed: its API answered with an HTTP error, or we could not
+    reach it (network timeout or connection error). Nothing else: a bug on our side must
+    never use this, because the eval can leave provider failures out of a pass rate.
 
     The message is stored in the run result and the run log, and returned by /ask, so it
     must be safe to show. Never put a key, a header or a request body in one. Allowed: our
     own wording, the class name of the underlying error, an HTTP code, the provider's status
     word, and the provider's short error message after clean_error_text().
     """
+
+
+class ProviderClientError(Exception):
+    """Our own code failed while preparing a model request or reading the reply.
+
+    Same safety rule for the message as ProviderError.
+    """
+
+
+class EmptyReplyError(Exception):
+    """The API answered normally, but the reply held no text and no tool call."""
 
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")

@@ -88,14 +88,15 @@ class AgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: str = Field(default_factory=lambda: str(uuid4()))
-    # Note: an embedder guard error (for example a model/dimension mismatch)
-    # maps to "failed_provider_error" for now. There is no separate status yet.
+    # failed_provider_error: the model provider failed (HTTP error, timeout, connection).
+    # failed_internal_error: our own agent loop, tools or retrieval failed.
     status: Literal[
         "answered",
         "refused",
         "failed_invalid_output",
         "failed_step_limit",
         "failed_provider_error",
+        "failed_internal_error",
     ]
     final: FinalAnswer | None = None
     # Why a failed_* run failed, in one short safe sentence (none for answered or refused).

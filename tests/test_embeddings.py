@@ -9,6 +9,7 @@ from google.genai import errors as genai_errors
 
 from app.embeddings import (
     EmbeddingError,
+    EmbeddingProviderError,
     GeminiEmbedder,
     HashEmbedder,
     build_embedding_text,
@@ -229,10 +230,17 @@ def test_gemini_zero_vector_raises_embedding_error():
         make_gemini(FakeClient(value=0.0)).embed_documents(["a"])
 
 
-def test_gemini_non_api_error_is_not_wrapped():
-    # A network error has no HTTP code. It is left alone, so the CLIs print only its class.
-    client = FakeClient([ConnectionError("secret host name")])
-    with pytest.raises(ConnectionError):
+@pytest.mark.parametrize("cls", [ConnectionError, TimeoutError])
+def test_gemini_network_error_is_a_provider_error_with_the_class_only(cls):
+    client = FakeClient([cls("secret host name")])
+    with pytest.raises(EmbeddingProviderError) as info:
+        make_gemini(client).embed_query("hi")
+    assert str(info.value) == f"Gemini network error ({cls.__name__})."
+
+
+def test_gemini_our_own_error_is_not_wrapped():
+    client = FakeClient([KeyError("x")])
+    with pytest.raises(KeyError):
         make_gemini(client).embed_query("hi")
 
 
@@ -243,6 +251,7 @@ def test_gemini_api_error_with_odd_status_word_leaves_it_out():
     with pytest.raises(EmbeddingError) as info:
         make_gemini(FakeClient([err])).embed_query("hi")
     assert str(info.value) == "Gemini API error (HTTP 503)."
+    assert isinstance(info.value, EmbeddingProviderError)
 
 
 def test_gemini_wrong_count_raises():

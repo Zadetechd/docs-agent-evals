@@ -9,8 +9,11 @@ from typing import Any
 
 from pydantic import SecretStr
 
+from app.network import is_network_error
 from app.providers.base import (
+    EmptyReplyError,
     Message,
+    ProviderClientError,
     ProviderError,
     ProviderReply,
     ToolCall,
@@ -176,30 +179,33 @@ class GeminiProvider:
                 model=self.model, contents=self._contents(messages), config=config
             )
             return self._to_reply(response)
-        except ProviderError:
+        except EmptyReplyError:
             raise
         except Exception as exc:
             # `from None`: the original error (and its request details) is not chained.
-            raise ProviderError(self._describe_error(exc)) from None
+            raise self._wrap_error(exc) from None
 
-    def _describe_error(self, exc: Exception) -> str:
-        """Safe reason text for a failed call.
+    def _wrap_error(self, exc: Exception) -> Exception:
+        """Safe error for a failed call, saying whose failure it was.
 
         A Gemini API error has an HTTP code, a status word and a short message from Google.
-        We print those (the message cleaned and cut to 300 characters). Any other error,
-        such as a network timeout, prints only its class name, because its text could hold
-        request details.
+        We print those (the message cleaned and cut to 300 characters). Any other error
+        prints only its class name, because its text could hold request details.
         """
         code = getattr(exc, "code", None)
         if not isinstance(code, int) or isinstance(code, bool) or not 100 <= code <= 599:
-            return f"Gemini request failed ({type(exc).__name__})."
+            if is_network_error(exc):
+                return ProviderError(f"Gemini network error ({type(exc).__name__}).")
+            return ProviderClientError(
+                f"Gemini call failed inside our code ({type(exc).__name__})."
+            )
         status = getattr(exc, "status", None)
         head = f"Gemini API error (HTTP {code}"
         if isinstance(status, str) and _STATUS_WORD.match(status):
             head += f" {status}"
         head += ")"
         message = clean_error_text(getattr(exc, "message", None), secrets=self._secrets)
-        return f"{head}: {message}" if message else f"{head}."
+        return ProviderError(f"{head}: {message}" if message else f"{head}.")
 
     def _to_reply(self, response: Any) -> ProviderReply:
         usage = getattr(response, "usage_metadata", None)
@@ -232,7 +238,7 @@ class GeminiProvider:
             p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", None)
         )
         if not text:
-            raise ProviderError("Gemini returned an empty reply.")
+            raise EmptyReplyError("Gemini returned an empty reply.")
         return ProviderReply(
             text=text,
             input_tokens=input_tokens,

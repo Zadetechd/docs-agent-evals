@@ -6,6 +6,8 @@ field these tests break instead of silently passing.
 
 import json
 
+import httpx
+import httpx2
 import pytest
 from anthropic.types import Message as AnthropicMessage
 from anthropic.types import TextBlock, ToolUseBlock, Usage
@@ -22,7 +24,14 @@ from app.providers import (
     ToolSpec,
     get_provider,
 )
-from app.providers.base import assistant_text, assistant_tool_call, tool_message, user_message
+from app.providers.base import (
+    EmptyReplyError,
+    ProviderClientError,
+    assistant_text,
+    assistant_tool_call,
+    tool_message,
+    user_message,
+)
 from app.schemas import FinalAnswer
 from tests.conftest import make_settings
 
@@ -184,7 +193,7 @@ def test_claude_never_sends_a_temperature():
 
 def test_gemini_error_is_generic():
     client = FakeGeminiClient(error=RuntimeError(SECRET_ERROR_TEXT))
-    with pytest.raises(ProviderError) as info:
+    with pytest.raises(ProviderClientError) as info:
         GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
     message = str(info.value)
     assert FAKE_KEY not in message
@@ -196,7 +205,7 @@ def test_gemini_error_is_generic():
 
 def test_gemini_empty_reply_is_error():
     client = FakeGeminiClient(gemini_response([]))
-    with pytest.raises(ProviderError):
+    with pytest.raises(EmptyReplyError):
         GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
 
 
@@ -287,13 +296,38 @@ def test_claude_error_is_generic():
 
 def test_claude_real_sdk_timeout_error_is_wrapped():
     import anthropic
-    import httpx2
 
     error = anthropic.APITimeoutError(request=httpx2.Request("POST", "https://example.invalid"))
     client = FakeClaudeClient(error=error)
     with pytest.raises(ProviderError) as info:
         ClaudeProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
-    assert "APITimeoutError" in str(info.value)
+    assert str(info.value) == "Claude network error (APITimeoutError)."
+
+
+@pytest.mark.parametrize("code", [400, 429, 500, 503])
+def test_claude_http_error_gives_the_code_only(code):
+    import anthropic
+
+    response = httpx2.Response(code, request=httpx2.Request("POST", "https://example.invalid"))
+    error = anthropic.APIStatusError(SECRET_ERROR_TEXT, response=response, body=None)
+    with pytest.raises(ProviderError) as info:
+        ClaudeProvider(FAKE_KEY, "m", client=FakeClaudeClient(error=error)).next_step(
+            "s", MESSAGES, TOOLS
+        )
+    assert str(info.value) == f"Claude API error (HTTP {code})."
+
+
+def test_claude_our_own_error_is_not_a_provider_error():
+    client = FakeClaudeClient(error=KeyError(SECRET_ERROR_TEXT))
+    with pytest.raises(ProviderClientError) as info:
+        ClaudeProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    assert str(info.value) == "Claude call failed inside our code (KeyError)."
+
+
+def test_claude_empty_reply_is_its_own_error():
+    client = FakeClaudeClient(claude_response([]))
+    with pytest.raises(EmptyReplyError):
+        ClaudeProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
 
 
 # ---------- get_provider ----------
@@ -424,11 +458,32 @@ def test_gemini_api_error_odd_status_or_missing_message_is_dropped():
     assert _raise_from_gemini(odd) == "Gemini API error (HTTP 500)."
 
 
-def test_gemini_other_errors_still_print_only_the_class_name():
-    # No HTTP code: for example a network timeout. Its text could hold request details.
-    assert _raise_from_gemini(TimeoutError(SECRET_ERROR_TEXT)) == (
-        "Gemini request failed (TimeoutError)."
-    )
+NETWORK_ERRORS = [
+    TimeoutError,
+    ConnectionError,
+    httpx.ReadTimeout,
+    httpx.ConnectError,
+    httpx2.ReadTimeout,
+    httpx2.ConnectTimeout,
+    httpx2.ConnectError,
+    httpx2.ReadError,
+    httpx2.RemoteProtocolError,
+]
+
+
+@pytest.mark.parametrize("cls", NETWORK_ERRORS)
+def test_gemini_network_errors_print_only_the_class_name(cls):
+    # No HTTP code, and the error text could hold request details.
+    assert _raise_from_gemini(cls(SECRET_ERROR_TEXT)) == (f"Gemini network error ({cls.__name__}).")
+
+
+@pytest.mark.parametrize("cls", [RuntimeError, KeyError, ValueError, httpx2.UnsupportedProtocol])
+def test_gemini_our_own_errors_are_not_provider_errors(cls):
+    client = FakeGeminiClient(error=cls(SECRET_ERROR_TEXT))
+    with pytest.raises(ProviderClientError) as info:
+        GeminiProvider(FAKE_KEY, "m", client=client).next_step("s", MESSAGES, TOOLS)
+    assert str(info.value) == f"Gemini call failed inside our code ({cls.__name__})."
+    assert info.value.__cause__ is None
 
 
 def test_clean_error_text():

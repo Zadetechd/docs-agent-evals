@@ -21,8 +21,10 @@ from app.embeddings import Embedder
 from app.pricing import estimate_cost
 from app.providers import get_provider
 from app.providers.base import (
+    EmptyReplyError,
     Message,
     Provider,
+    ProviderClientError,
     ProviderError,
     ProviderReply,
     assistant_text,
@@ -254,6 +256,12 @@ def run_agent_with_trace(
                 )
                 logger.error("Provider call failed at step %d: %s", totals["steps"], reason)
                 return finish("failed_provider_error", error=reason)
+            except EmptyReplyError as exc:
+                # The provider worked. The model just gave us nothing we can use.
+                return finish("failed_invalid_output", error=str(exc))
+            except ProviderClientError as exc:
+                logger.error("Our code failed at step %d: %s", totals["steps"], exc)
+                return finish("failed_internal_error", error=str(exc))
             totals["in"] += reply.input_tokens
             totals["out"] += reply.output_tokens
             totals["think"] += reply.thinking_tokens
@@ -264,8 +272,8 @@ def run_agent_with_trace(
                 t0 = time.perf_counter()
                 try:
                     outcome = run_tool(call.name, call.args, ctx)
-                except FatalToolError as exc:
-                    # The message holds only the chunk set name and embedder ids.
+                except (FatalToolError, ProviderError) as exc:
+                    # Both messages are safe to show by contract.
                     logger.error("Run stopped: %s", exc)
                     tool_calls.append(
                         ToolCallRecord(
@@ -276,7 +284,12 @@ def run_agent_with_trace(
                             duration_ms=(time.perf_counter() - t0) * 1000,
                         )
                     )
-                    return finish("failed_provider_error", error=str(exc))
+                    status = (
+                        "failed_provider_error"
+                        if isinstance(exc, ProviderError)
+                        else "failed_internal_error"
+                    )
+                    return finish(status, error=str(exc))
                 tool_calls.append(
                     ToolCallRecord(
                         name=call.name,
@@ -322,6 +335,6 @@ def run_agent_with_trace(
         # Last resort. The traceback goes to the log only, never into the result.
         logger.exception("Unexpected error in the agent loop")
         return finish(
-            "failed_provider_error",
+            "failed_internal_error",
             error="Unexpected error in the agent loop (details are in the server log).",
         )
