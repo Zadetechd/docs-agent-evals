@@ -249,7 +249,14 @@ every question it got wrong.
   tokens) and the questions that flipped. Excluded attempts do not count when it decides
   which questions got better, worse or unstable.
   It refuses when the questions.yaml or corpus fingerprints differ
-- Tests: `test_scoring.py`, `test_run_eval.py` (mock provider, tiny question file)
+- `evals/rescore.py`: `python -m evals.rescore reports/A` marks the saved answers again
+  with the current scoring, without calling any model. It writes `summary_rescored.md`,
+  `summary_rescored.json` and `failures_rescored/` next to the originals and never changes
+  or deletes an original file. It refuses when questions.yaml differs from the one the run
+  used. `compare` uses a rescored summary when there is one and says so, and warns when the
+  two sides were marked with different scoring versions
+- Tests: `test_scoring.py`, `test_run_eval.py`, `test_rescore.py` (mock provider, tiny
+  question file)
 
 **Done when**
 - [x] tests pass

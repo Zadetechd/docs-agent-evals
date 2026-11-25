@@ -8,6 +8,9 @@ instead, and which questions were unstable. Attempts excluded as temporary provi
 errors are left out of everything except the plain pass rate rows. It refuses to compare
 when the question file or the corpus differ, because then the two scores were not measured
 on the same exam.
+
+A folder that holds summary_rescored.json (see evals/rescore.py) is compared with those
+newer marks, and the output says so.
 """
 
 import argparse
@@ -17,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.provider_errors import provider_error_kind
+from evals.rescore import SUMMARY_JSON as RESCORED_SUMMARY
 from evals.run_eval import (
     MOCK_BANNER,
     TYPES,
@@ -42,6 +46,42 @@ def _read_json(path: Path) -> Any:
         raise CompareError(f"Cannot read {path}: {type(exc).__name__}") from exc
 
 
+def _apply_new_marks(rows: list[dict[str, Any]], summary: Any, folder: Path) -> None:
+    """results.jsonl keeps the marks of the real run, so take the newer ones from the
+    rescored summary. Both the table and the per question lines then agree."""
+    marks = {(a["id"], a["repeat"]): a for a in summary.get("attempts", [])}
+    keys = [(r["id"], r.get("repeat", 1)) for r in rows]
+    if set(marks) != set(keys):
+        raise CompareError(
+            f"{folder / RESCORED_SUMMARY} does not match results.jsonl. "
+            "Run python -m evals.rescore again."
+        )
+    for row, key in zip(rows, keys, strict=True):
+        row["passed"] = marks[key]["passed"]
+        row["failed_checks"] = marks[key]["failed_checks"]
+
+
+def _marking_lines(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    """Say which marks are being compared, and warn when they were made by different rules."""
+    versions = {}
+    lines = []
+    for name, report in (("A", a), ("B", b)):
+        # Reports from before the version was recorded were marked by version 1.
+        versions[name] = report["summary"].get("scoring_version", 1)
+        if report["rescored"]:
+            lines.append(
+                f"{name} uses the rescored summary ({RESCORED_SUMMARY}, scoring version "
+                f"{versions[name]})."
+            )
+    if versions["A"] != versions["B"]:
+        lines.append(
+            "Warning: A and B were marked with different scoring versions "
+            f"(A: {versions['A']}, B: {versions['B']}), so part of the change may come from "
+            "the marking. Run python -m evals.rescore on both."
+        )
+    return [*lines, ""] if lines else []
+
+
 def load_report(folder: Path) -> dict[str, Any]:
     rows = []
     results_path = folder / "results.jsonl"
@@ -51,10 +91,15 @@ def load_report(folder: Path) -> dict[str, Any]:
                 rows.append(json.loads(line))
     except (OSError, ValueError) as exc:
         raise CompareError(f"Cannot read {results_path}: {type(exc).__name__}") from exc
+    rescored = (folder / RESCORED_SUMMARY).is_file()
+    summary = _read_json(folder / (RESCORED_SUMMARY if rescored else "summary.json"))
+    if rescored:
+        _apply_new_marks(rows, summary, folder)
     return {
         "folder": folder,
         "config": _read_json(folder / "config.json"),
-        "summary": _read_json(folder / "summary.json"),
+        "summary": summary,
+        "rescored": rescored,
         # Question id -> all its attempts. Reports without --repeat have one each.
         "rows": group_by_id(rows),
     }
@@ -192,6 +237,7 @@ def compare_markdown(a: dict[str, Any], b: dict[str, Any]) -> str:
     if sa.get("mock") or sb.get("mock"):
         lines += [MOCK_BANNER, ""]
     # Worked out from the rows, so reports written before this row existed still compare.
+    lines += _marking_lines(a, b)
     rows_a, rows_b = _all_attempts(a), _all_attempts(b)
     lines += [
         f"| | A: {label_a} | B: {label_b} | change |",
