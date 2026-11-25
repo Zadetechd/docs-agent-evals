@@ -103,6 +103,15 @@ def test_prompt_version_is_read_from_the_environment(monkeypatch):
         make_settings()
 
 
+def test_force_final_step_defaults_to_off(settings, monkeypatch):
+    assert settings.force_final_step is False
+    monkeypatch.setenv("FORCE_FINAL_STEP", "true")
+    assert make_settings().force_final_step is True
+    monkeypatch.setenv("FORCE_FINAL_STEP", "sometimes")
+    with pytest.raises(ValidationError, match="force_final_step"):
+        make_settings()
+
+
 def test_temperature_defaults_to_zero(settings):
     assert settings.gemini_temperature == 0.0
     assert settings.claude_temperature == 0.0

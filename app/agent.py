@@ -51,6 +51,11 @@ logger = logging.getLogger(__name__)
 MAX_RETRIES = 2
 # Longest "what was wrong" note we send back to the model.
 MAX_FEEDBACK_CHARS = 500
+# Sent before the last step when FORCE_FINAL_STEP is on and the tools are taken away.
+FINAL_STEP_MESSAGE = (
+    "You have no searches left. Give your final answer now as JSON. If the retrieved "
+    "documents do not contain the answer, set refused to true."
+)
 
 SYSTEM_PROMPT = """\
 You answer questions about the FastAPI documentation. Use only the documents you get \
@@ -216,6 +221,7 @@ def run_agent_with_trace(
     started = time.perf_counter()
     set_name = chunk_set if chunk_set is not None else settings.chunk_set
     prompt_version = settings.prompt_version
+    force_final_step = settings.force_final_step
     system_prompt = SYSTEM_PROMPTS[prompt_version]
 
     # Per-run state. Nothing here is shared between runs.
@@ -250,6 +256,7 @@ def run_agent_with_trace(
             model=model_name,
             chunk_set=set_name,
             prompt_version=prompt_version,
+            force_final_step=force_final_step,
         )
         return result, trace
 
@@ -265,8 +272,14 @@ def run_agent_with_trace(
 
         for _ in range(settings.max_agent_steps):
             totals["steps"] += 1
+            # On the last allowed step a tool result could never be read. With the setting
+            # on, the code takes the tools away so the model has to answer.
+            forced = force_final_step and totals["steps"] == settings.max_agent_steps
+            if forced:
+                messages.append(user_message(FINAL_STEP_MESSAGE))
+            offered = [] if forced else specs
             try:
-                reply: ProviderReply = provider.next_step(system_prompt, messages, specs)
+                reply: ProviderReply = provider.next_step(system_prompt, messages, offered)
             except ProviderError as exc:
                 # Provider messages are safe to show by contract (see ProviderError). The
                 # cleaning in finish() is a second guard: one line, no keys, short.
@@ -288,6 +301,22 @@ def run_agent_with_trace(
             if reply.tool_call is not None:
                 call = reply.tool_call
                 call_id = f"call_{totals['steps']}"
+                if forced:
+                    # No tool was offered, so a call is not run. It is kept in the record.
+                    not_offered = "Not run: no tools were offered on the final step."
+                    tool_calls.append(
+                        ToolCallRecord(
+                            name=call.name,
+                            args=_shorten_args(call.args),
+                            ok=False,
+                            error=not_offered,
+                            duration_ms=0,
+                        )
+                    )
+                    return finish(
+                        "failed_invalid_output",
+                        error="The model asked for a tool on the final step instead of answering.",
+                    )
                 t0 = time.perf_counter()
                 try:
                     outcome = run_tool(call.name, call.args, ctx)
@@ -341,6 +370,12 @@ def run_agent_with_trace(
                 return finish(
                     "failed_invalid_output",
                     error=f"Final answer still invalid after {MAX_RETRIES} retries: {problem}",
+                )
+            if forced:
+                # No step is left for a retry. The model did answer, just not validly.
+                return finish(
+                    "failed_invalid_output",
+                    error=f"Invalid final answer on the last step: {problem}",
                 )
             retries_used += 1
             messages.append(assistant_text(text, reply.raw))

@@ -150,6 +150,105 @@ def test_answer_on_last_step_is_accepted(stub_tools):
     assert result.steps == 2
 
 
+# forced final step
+
+
+class SearchesWhileItCan:
+    """Keeps calling tools for as long as it is offered any, then answers."""
+
+    name = "fake"
+    model = "fake-model"
+
+    def __init__(self, answer=None):
+        self.answer = answer or final_json(refused=True)
+        self.offered = []
+        self.seen_messages = []
+
+    def next_step(self, system, messages, tools):
+        self.offered.append([t.name for t in tools])
+        self.seen_messages.append([dict(m) for m in messages])
+        if tools:
+            return tool("search_docs", {"query": "again"})
+        return text(self.answer)
+
+
+FINAL_NOTE = (
+    "You have no searches left. Give your final answer now as JSON. If the retrieved "
+    "documents do not contain the answer, set refused to true."
+)
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [(final_json(refused=True), "refused"), (final_json(1), "answered")],
+)
+def test_forced_final_step_ends_with_an_answer(stub_tools, answer, status):
+    provider = SearchesWhileItCan(answer)
+    result = run(provider, max_agent_steps=4, force_final_step=True)
+    assert result.status == status
+    assert result.final is not None
+    assert result.steps == 4
+    assert len(result.tool_calls) == 3
+    # Tools on every step but the last, and the note only there.
+    assert [bool(names) for names in provider.offered] == [True, True, True, False]
+    for sent in provider.seen_messages[:-1]:
+        assert all(m.get("text") != FINAL_NOTE for m in sent)
+    assert provider.seen_messages[-1][-1] == {"role": "user", "text": FINAL_NOTE}
+    assert provider.seen_messages[-1][-2]["role"] == "tool"
+
+
+def test_without_the_setting_nothing_changes(stub_tools):
+    provider = SearchesWhileItCan()
+    result = run(provider, max_agent_steps=4)
+    assert result.status == "failed_step_limit"
+    assert result.steps == 4
+    assert len(result.tool_calls) == 4
+    assert all(provider.offered)
+    assert all(m.get("text") != FINAL_NOTE for sent in provider.seen_messages for m in sent)
+
+
+def test_forced_final_step_is_not_used_when_the_model_answers_early(stub_tools):
+    provider = FakeProvider([text(final_json(refused=True))])
+    result = run(provider, force_final_step=True)
+    assert result.status == "refused" and result.steps == 1
+    assert [m["role"] for m in provider.seen_messages[0]] == ["user"]
+
+
+def test_forced_single_step_offers_no_tools(stub_tools):
+    provider = SearchesWhileItCan()
+    result = run(provider, max_agent_steps=1, force_final_step=True)
+    assert result.status == "refused"
+    assert provider.offered == [[]]
+
+
+def test_a_tool_call_on_the_forced_step_is_not_run(stub_tools):
+    provider = FakeProvider([tool()] * 3)
+    result = run(provider, max_agent_steps=3, force_final_step=True)
+    assert result.status == "failed_invalid_output"
+    assert "final step" in result.error
+    assert len(stub_tools.seen_ctx) == 2
+    assert result.tool_calls[-1].ok is False
+    assert "Not run" in result.tool_calls[-1].error
+
+
+def test_an_invalid_answer_on_the_forced_step_is_not_a_step_limit(stub_tools):
+    provider = FakeProvider([tool(), text("not json")])
+    result = run(provider, max_agent_steps=2, force_final_step=True)
+    assert result.status == "failed_invalid_output"
+    assert result.error.startswith("Invalid final answer on the last step: ")
+
+
+@pytest.mark.parametrize("forced", [False, True])
+def test_the_setting_is_recorded_on_every_result(stub_tools, forced):
+    for script in ([text(final_json(refused=True))], [ProviderError("boom")], [RuntimeError()]):
+        assert run(FakeProvider(script), force_final_step=forced).force_final_step is forced
+
+
+def test_mock_provider_answers_when_it_gets_no_tools(stub_tools):
+    result = run(MockProvider(), max_agent_steps=1, force_final_step=True)
+    assert result.status == "refused"
+
+
 # 3, 4, 7: retries
 
 

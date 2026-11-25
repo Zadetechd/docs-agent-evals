@@ -168,10 +168,12 @@ class GeminiProvider:
     ) -> ProviderReply:
         config = {
             "system_instruction": system,
-            "tools": self._tools(tools),
             "automatic_function_calling": {"disable": True},
             "http_options": {"timeout": self._timeout_ms},
         }
+        # No tools means no "tools" key at all, not an empty list of declarations.
+        if tools:
+            config["tools"] = self._tools(tools)
         if self._temperature is not None:
             config["temperature"] = self._temperature
         try:

@@ -122,6 +122,10 @@ steps so it can never loop forever, and everything it does is written to a log.
     actually saw. If not: tell the model what was wrong and retry, max 2 retries, then
     `failed_invalid_output`
   - stop at `MAX_AGENT_STEPS` with `failed_step_limit`
+  - setting `FORCE_FINAL_STEP` (default false, recorded in config.json and on every
+    `AgentResult`): on the last allowed step the model gets no tool definitions and a message
+    telling it to give its final answer. An invalid answer or a tool call on that step ends
+    the run as `failed_invalid_output` (the call is not run)
   - provider failures only (an HTTP error from the API, or a network timeout or connection
     error reaching it) give `failed_provider_error`, not a crash. Anything unexpected in our
     own loop, tools or retrieval, including an incomplete chunk set, gives

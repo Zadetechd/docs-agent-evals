@@ -194,6 +194,15 @@ def test_config_and_results_record_the_prompt_version(tmp_path, files, stub_sear
     assert {r["result"]["prompt_version"] for r in read_rows(run_dir)} == {version}
 
 
+@pytest.mark.parametrize("forced", [False, True])
+def test_config_and_results_record_force_final_step(tmp_path, files, stub_search, forced):
+    settings = make_settings(llm_provider="mock", force_final_step=forced)
+    run_dir = run(tmp_path, files, agent_fn=mock_agent, settings=settings)
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    assert config["force_final_step"] is forced
+    assert {r["result"]["force_final_step"] for r in read_rows(run_dir)} == {forced}
+
+
 def test_summary_numbers_and_markdown(tmp_path, files):
     run_dir = run(tmp_path, files)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))

@@ -510,6 +510,7 @@ def run_eval(
         "chunk_set": chunk_set,
         "top_k": settings.top_k,
         "max_agent_steps": settings.max_agent_steps,
+        "force_final_step": settings.force_final_step,
         "prompt_version": settings.prompt_version,
         "scoring_version": SCORING_VERSION,
         "git_commit": commit,

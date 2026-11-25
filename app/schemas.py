@@ -143,3 +143,5 @@ class AgentResult(BaseModel):
     model: str
     chunk_set: str
     prompt_version: str
+    # Whether FORCE_FINAL_STEP was on. False for results saved before the setting existed.
+    force_final_step: bool = False

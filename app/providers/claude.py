@@ -75,14 +75,16 @@ class ClaudeProvider:
     def next_step(
         self, system: str, messages: list[Message], tools: list[ToolSpec]
     ) -> ProviderReply:
+        # No tools means no "tools" field at all.
+        offered = {"tools": self._tools(tools)} if tools else {}
         try:
             response = self._client.messages.create(
                 model=self.model,
                 max_tokens=MAX_OUTPUT_TOKENS,
                 system=system,
                 messages=self._messages(messages),
-                tools=self._tools(tools),
                 timeout=self._timeout_seconds,
+                **offered,
             )
             return self._to_reply(response)
         except EmptyReplyError:

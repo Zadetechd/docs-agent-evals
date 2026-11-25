@@ -31,7 +31,7 @@ class MockProvider:
     ) -> ProviderReply:
         if self._script is not None:
             return self._next_scripted()
-        return self._default_step(messages)
+        return self._default_step(messages, tools)
 
     def _next_scripted(self) -> ProviderReply:
         assert self._script is not None
@@ -48,14 +48,14 @@ class MockProvider:
             input_tokens=MOCK_INPUT_TOKENS, output_tokens=MOCK_OUTPUT_TOKENS, **kwargs
         )
 
-    def _default_step(self, messages: list[Message]) -> ProviderReply:
+    def _default_step(self, messages: list[Message], tools: list[ToolSpec]) -> ProviderReply:
         tool_messages = [m for m in messages if m["role"] == "tool"]
-        if not tool_messages:
+        if not tool_messages and tools:
             first_user = next((m for m in messages if m["role"] == "user"), None)
             question = first_user["text"] if first_user else ""
             return self._reply(tool_call=ToolCall(name="search_docs", args={"query": question}))
 
-        match = _DOCUMENT_RE.search(tool_messages[-1]["text"])
+        match = _DOCUMENT_RE.search(tool_messages[-1]["text"]) if tool_messages else None
         if match is None:
             final = FinalAnswer(
                 answer="I could not find this in the documentation.",

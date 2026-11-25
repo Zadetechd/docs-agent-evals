@@ -283,6 +283,18 @@ def test_claude_request_shape():
     assert sent[3] == {"role": "assistant", "content": "note"}
 
 
+def test_no_tools_means_no_tools_field():
+    gemini = FakeGeminiClient(gemini_response([gtypes.Part(text="ok")]))
+    GeminiProvider(FAKE_KEY, "m", client=gemini).next_step("s", MESSAGES, [])
+    config = gemini.models.calls[0]["config"]
+    assert "tools" not in config
+    gtypes.GenerateContentConfig.model_validate(config)
+
+    claude = FakeClaudeClient(claude_response([TextBlock(text="ok", type="text")]))
+    ClaudeProvider(FAKE_KEY, "m", client=claude).next_step("s", MESSAGES, [])
+    assert "tools" not in claude.messages.calls[0]
+
+
 def test_claude_error_is_generic():
     client = FakeClaudeClient(error=ConnectionError(SECRET_ERROR_TEXT))
     with pytest.raises(ProviderError) as info:
