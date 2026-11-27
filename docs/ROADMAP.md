@@ -11,7 +11,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | 1 | Ingest and retrieval | [x] |
 | 2 | The agent | [x] |
 | 3 | The eval question set | [x] |
-| 4 | The eval harness and reports | [~] |
+| 4 | The eval harness and reports | [x] |
 | 5 | LLM judge and agreement check | [ ] |
 | 6 | Real runs, comparison and README | [x] |
 
@@ -196,7 +196,7 @@ agent falls for it.
 
 ---
 
-## Milestone 4: The eval harness and reports [~]
+## Milestone 4: The eval harness and reports [x]
 
 **In plain words:** the examiner. It runs the agent on every question, marks each answer
 with simple fixed rules (no AI marking), and writes a report card plus a detailed note for
@@ -269,7 +269,7 @@ every question it got wrong.
 **Done when**
 - [x] tests pass
 - [x] a full mock run produces every report file
-- [ ] first real run on your machine (until then this milestone stays in progress)
+- [x] first real run on your machine (until then this milestone stays in progress)
 
 ---
 
