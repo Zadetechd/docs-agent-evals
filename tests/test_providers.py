@@ -456,11 +456,12 @@ def test_gemini_api_error_message_is_cut_to_300_and_one_line():
 
 
 def test_gemini_api_error_message_never_holds_the_key():
-    error = gemini_api_error(
-        403, "PERMISSION_DENIED", f"bad key {FAKE_KEY} or AIzaSyA1234567890abcdefghijklmnopqrstuv"
-    )
+    # Built while the test runs, so no file holds a string that secret scanners read as a key.
+    key_shaped = "AIza" + "Sy" + "0" * 33
+    error = gemini_api_error(403, "PERMISSION_DENIED", f"bad key {FAKE_KEY} or {key_shaped}")
     message = _raise_from_gemini(error)
     assert FAKE_KEY not in message
+    assert key_shaped not in message
     assert "AIza" not in message
     assert message.count("[redacted]") == 2
 
