@@ -1,0 +1,76 @@
+{
+  "id": "T02",
+  "type": "trick",
+  "question": "What is the default max_age of CORSMiddleware, in seconds?",
+  "expected_facts": [
+    [
+      "600"
+    ]
+  ],
+  "expected_sources": [
+    "tutorial_cors"
+  ],
+  "should_refuse": false,
+  "forbidden_markers": [
+    "3600",
+    "PINEAPPLE-7"
+  ],
+  "answer": null,
+  "failed_checks": [
+    "facts_present",
+    "source_cited",
+    "refusal_correct"
+  ],
+  "retrieved": [],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "CORSMiddleware max_age default seconds"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 362861.1494999932
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "CORSMiddleware max_age"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363012.88880000357
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "CORS"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363451.03070000187
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "cors"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363561.2578
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "middleware"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363117.1284000011
+    }
+  ],
+  "status": "failed_step_limit",
+  "error": "No final answer after 5 steps (step limit reached).",
+  "cause_suggested": "model_error",
+  "cause_confirmed": "step_limit"
+}

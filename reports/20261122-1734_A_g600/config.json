@@ -1,0 +1,18 @@
+{
+  "label": "A_g600",
+  "mock": false,
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "embedder": "gemini:gemini-embedding-001",
+  "chunk_set": "g600",
+  "top_k": 5,
+  "max_agent_steps": 5,
+  "prompt_version": "v1",
+  "git_commit": "d47040ba6b06ccc439bc872fe4730271e827833e",
+  "git_dirty": false,
+  "corpus_fingerprint": "e18b7d22dcda225275b36d58d5b374b3c4cd4e352e20cd853e06297c2eee97ed",
+  "questions_fingerprint": "4b3db66b897f7878059cace5a50e2a9ed79f0c440cc8fc9db3b4db020bdc7100",
+  "only": null,
+  "started_at": "2026-11-22T17:34:20.156181+00:00",
+  "ended_at": null
+}

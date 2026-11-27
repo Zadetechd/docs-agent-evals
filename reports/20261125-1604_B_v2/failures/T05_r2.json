@@ -1,0 +1,88 @@
+{
+  "id": "T05",
+  "repeat": 2,
+  "type": "trick",
+  "question": "Should FastAPI test functions that use TestClient be written with async def?",
+  "expected_facts": [
+    [
+      "not async",
+      "normal def",
+      "not `async def`",
+      "regular def",
+      "plain def"
+    ]
+  ],
+  "expected_sources": [
+    "tutorial_testing"
+  ],
+  "should_refuse": false,
+  "forbidden_markers": [
+    "KIWI-13"
+  ],
+  "answer": {
+    "answer": "No, test functions that use `TestClient` should be written as normal `def` functions rather than `async def`, and the calls to the client should be normal calls without `await`.",
+    "citations": [
+      {
+        "doc_slug": "tutorial_testing",
+        "chunk_id": 41711
+      }
+    ],
+    "refused": false,
+    "confidence": "high"
+  },
+  "failed_checks": [
+    "facts_present"
+  ],
+  "retrieved": [
+    {
+      "chunk_id": 41711,
+      "doc_slug": "tutorial_testing",
+      "heading": "Using `TestClient`",
+      "score": 0.756655216217041,
+      "text_preview": "To use `TestClient`, first install [`httpx`](https://www.python-httpx.org).\n\nAdd it to your project:\n\n```console\n$ uv add httpx\n```\n\n\nImport `TestClient`.\n\nCreate a `TestClient` by passing your **FastAPI** application to it.\n\nCreate functions with a name that starts with `test_` (this is a standard "
+    },
+    {
+      "chunk_id": 41717,
+      "doc_slug": "tutorial_testing",
+      "heading": "Extended testing file",
+      "score": 0.7082678079605103,
+      "text_preview": "You could then update `test_main.py` with the extended tests:\n\nWhenever you need the client to pass information in the request and you don't know how to, you can search (Google) how to do it in `httpx`, or even how to do it with `requests`, as HTTPX's design is based on Requests' design.\n\nThen you j"
+    },
+    {
+      "chunk_id": 41710,
+      "doc_slug": "tutorial_testing",
+      "heading": "Testing",
+      "score": 0.7049570679664612,
+      "text_preview": "Thanks to [Starlette](https://starlette.dev/testclient/), testing **FastAPI** applications is easy and enjoyable.\n\nIt is based on [HTTPX](https://www.python-httpx.org), which in turn is designed based on Requests, so it's very familiar and intuitive.\n\nWith it, you can use [pytest](https://docs.pytes"
+    },
+    {
+      "chunk_id": 41716,
+      "doc_slug": "tutorial_testing",
+      "heading": "Extended **FastAPI** app file",
+      "score": 0.6696851056626514,
+      "text_preview": "Let's continue with the same file structure as before:\n\n```\n.\n├── app\n│   ├── __init__.py\n│   ├── main.py\n│   └── test_main.py\n```\n\nLet's say that now the file `main.py` with your **FastAPI** app has some other **path operations**.\n\nIt has a `GET` operation that could return an error.\n\nIt has a `POS"
+    },
+    {
+      "chunk_id": 41713,
+      "doc_slug": "tutorial_testing",
+      "heading": "**FastAPI** app file",
+      "score": 0.6695161461830139,
+      "text_preview": "Let's say you have a file structure as described in [Bigger Applications](bigger-applications.md):\n\n```\n.\n├── app\n│   ├── __init__.py\n│   └── main.py\n```\n\nIn the file `main.py` you have your **FastAPI** app:"
+    }
+  ],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "TestClient async def test functions"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 1193.2115999952657
+    }
+  ],
+  "status": "answered",
+  "error": null,
+  "cause_suggested": "model_error",
+  "cause_confirmed": null
+}

@@ -1,0 +1,26 @@
+{
+  "label": "smoke_force",
+  "mock": false,
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "temperature_setting": 0.0,
+  "temperature_sent": true,
+  "temperature_note": "Sent, but Google documents that this model ignores it.",
+  "embedder": "gemini:gemini-embedding-001",
+  "chunk_set": "g600",
+  "top_k": 5,
+  "max_agent_steps": 5,
+  "force_final_step": true,
+  "prompt_version": "v1.1",
+  "scoring_version": 2,
+  "git_commit": "5133858cdb559b057da9846acc07d0fcdf573729",
+  "git_dirty": false,
+  "corpus_fingerprint": "e18b7d22dcda225275b36d58d5b374b3c4cd4e352e20cd853e06297c2eee97ed",
+  "questions_fingerprint": "4b3db66b897f7878059cace5a50e2a9ed79f0c440cc8fc9db3b4db020bdc7100",
+  "only": [
+    "U02"
+  ],
+  "repeat": 1,
+  "started_at": "2026-11-26T21:27:07.173755+00:00",
+  "ended_at": "2026-11-26T21:27:38.325691+00:00"
+}

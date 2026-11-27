@@ -1,0 +1,19 @@
+{
+  "id": "U06",
+  "type": "unanswerable",
+  "question": "In which FastAPI version was app.frontend() introduced?",
+  "expected_facts": [],
+  "expected_sources": [],
+  "should_refuse": true,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "refusal_correct"
+  ],
+  "retrieved": [],
+  "tool_calls": [],
+  "status": "failed_provider_error",
+  "error": "Gemini API error (HTTP 504 DEADLINE_EXCEEDED): Deadline expired before operation could complete.",
+  "cause_suggested": "provider_error",
+  "cause_confirmed": "provider_error"
+}

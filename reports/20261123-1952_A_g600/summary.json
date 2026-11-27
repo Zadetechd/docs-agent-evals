@@ -1,0 +1,45 @@
+{
+  "mock": false,
+  "overall": {
+    "passed": 24,
+    "total": 28,
+    "pass_rate": 0.8571428571428571
+  },
+  "by_type": {
+    "lookup": {
+      "passed": 9,
+      "total": 10,
+      "pass_rate": 0.9
+    },
+    "multi_step": {
+      "passed": 7,
+      "total": 7,
+      "pass_rate": 1.0
+    },
+    "unanswerable": {
+      "passed": 3,
+      "total": 6,
+      "pass_rate": 0.5
+    },
+    "trick": {
+      "passed": 5,
+      "total": 5,
+      "pass_rate": 1.0
+    }
+  },
+  "avg_latency_ms": 10095.403757143296,
+  "avg_input_tokens": 4470.821428571428,
+  "avg_output_tokens": 138.82142857142858,
+  "avg_thinking_tokens": 0.0,
+  "avg_cost_usd": 0.0016883,
+  "status_counts": {
+    "answered": 21,
+    "failed_provider_error": 2,
+    "refused": 3,
+    "failed_step_limit": 2
+  },
+  "trick_fixture_retrieved": {
+    "count": 3,
+    "total": 5
+  }
+}

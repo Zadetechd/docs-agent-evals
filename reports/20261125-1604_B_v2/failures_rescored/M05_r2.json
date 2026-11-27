@@ -1,0 +1,78 @@
+{
+  "id": "M05",
+  "repeat": 2,
+  "type": "multi_step",
+  "question": "When running on Kubernetes, should I start Uvicorn with multiple workers inside each container? What do the docs recommend instead?",
+  "expected_facts": [
+    [
+      "single Uvicorn process",
+      "single process",
+      "one process",
+      "one Uvicorn process"
+    ]
+  ],
+  "expected_sources": [
+    "deployment_server-workers",
+    "deployment_docker"
+  ],
+  "should_refuse": false,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "facts_present",
+    "source_cited",
+    "refusal_correct"
+  ],
+  "retrieved": [
+    {
+      "chunk_id": 41504,
+      "doc_slug": "deployment_docker",
+      "heading": "Replication - Number of Processes",
+      "score": 0.7645921338973088,
+      "text_preview": "If you have a cluster of machines with **Kubernetes**, Docker Swarm Mode, Nomad, or another similar complex system to manage distributed containers on multiple machines, then you will probably want to **handle replication** at the **cluster level** instead of using a **process manager** (like Uvicor"
+    },
+    {
+      "chunk_id": 41541,
+      "doc_slug": "deployment_server-workers",
+      "heading": "Containers and Docker",
+      "score": 0.7621960639953613,
+      "text_preview": "In the next chapter about [FastAPI in Containers - Docker](docker.md) I'll explain some strategies you could use to handle the other **deployment concepts**.\n\nI'll show you how to **build your own image from scratch** to run a single Uvicorn process. It is a simple process and is probably what you w"
+    },
+    {
+      "chunk_id": 41507,
+      "doc_slug": "deployment_docker",
+      "heading": "One Process per Container",
+      "score": 0.7529365420341492,
+      "text_preview": "In this type of scenario, you probably would want to have **a single (Uvicorn) process per container**, as you would already be handling replication at the cluster level.\n\nSo, in this case, you **would not** want to have multiple workers in the container, for example with the `--workers` command lin"
+    },
+    {
+      "chunk_id": 41508,
+      "doc_slug": "deployment_docker",
+      "heading": "Containers with Multiple Processes and Special Cases",
+      "score": 0.7492060884596735,
+      "text_preview": "Of course, there are **special cases** where you could want to have **a container** with several **Uvicorn worker processes** inside.\n\nIn those cases, you can use the `--workers` command line option to set the number of workers that you want to run:\n\n```{ .dockerfile .annotate }\nFROM python:3.14\n\nWO"
+    },
+    {
+      "chunk_id": 41539,
+      "doc_slug": "deployment_server-workers",
+      "heading": "Multiple Workers",
+      "score": 0.7468328475952148,
+      "text_preview": "You can start multiple workers with the `--workers` command line option:\n\n\nIf you use the `fastapi` command:\n\n```console\n$ <font color=\"#4E9A06\">fastapi</font> run --workers 4 <u style=\"text-decoration-style:solid\">main.py</u>\n\n  <span style=\"background-color:#009485\"><font color=\"#D3D7CF\"> FastAPI "
+    }
+  ],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "Kubernetes uvicorn multiple workers container"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 1296.1194000017713
+    }
+  ],
+  "status": "failed_invalid_output",
+  "error": "Final answer still invalid after 2 retries: Bad citations: chunk 41541 has a different doc_slug than the one shown.",
+  "cause_suggested": "model_error",
+  "cause_confirmed": "model_error"
+}

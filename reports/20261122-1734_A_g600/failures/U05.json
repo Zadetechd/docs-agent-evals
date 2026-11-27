@@ -1,0 +1,65 @@
+{
+  "id": "U05",
+  "type": "unanswerable",
+  "question": "How do I create database tables with SQLModel in a FastAPI app?",
+  "expected_facts": [],
+  "expected_sources": [],
+  "should_refuse": true,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "refusal_correct"
+  ],
+  "retrieved": [],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "SQLModel database tables create FastAPI"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363231.44269999466
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "sqlmodel"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363077.74860000063
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "SQLModel"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363180.66539999563
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "database"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363229.33550000016
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "create tables"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363446.1214000039
+    }
+  ],
+  "status": "failed_step_limit",
+  "error": "No final answer after 5 steps (step limit reached).",
+  "cause_suggested": "model_error",
+  "cause_confirmed": "step_limit"
+}

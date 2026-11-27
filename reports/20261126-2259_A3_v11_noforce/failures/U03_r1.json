@@ -1,0 +1,179 @@
+{
+  "id": "U03",
+  "repeat": 1,
+  "type": "unanswerable",
+  "question": "How do I authenticate WebSocket connections in FastAPI?",
+  "expected_facts": [],
+  "expected_sources": [],
+  "should_refuse": true,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "refusal_correct"
+  ],
+  "retrieved": [
+    {
+      "chunk_id": 41587,
+      "doc_slug": "tutorial_cors",
+      "heading": "Use `CORSMiddleware`",
+      "score": 0.6376338005065963,
+      "text_preview": "You can configure it in your **FastAPI** application using the `CORSMiddleware`.\n\n* Import `CORSMiddleware`.\n* Create a list of allowed origins (as strings).\n* Add it as a \"middleware\" to your **FastAPI** application.\n\nYou can also specify whether your backend allows:\n\n* Credentials (Authorization h"
+    },
+    {
+      "chunk_id": 41622,
+      "doc_slug": "tutorial_middleware",
+      "heading": "Create a middleware",
+      "score": 0.6374280426586907,
+      "text_preview": "To create a middleware you use the decorator `@app.middleware(\"http\")` on top of a function.\n\nThe middleware function receives:\n\n* The `request`.\n* A function `call_next` that will receive the `request` as a parameter.\n    * This function will pass the `request` to the corresponding *path operation*"
+    },
+    {
+      "chunk_id": 41502,
+      "doc_slug": "deployment_docker",
+      "heading": "HTTPS",
+      "score": 0.6342634529706945,
+      "text_preview": "If we focus just on the **container image** for a FastAPI application (and later the running **container**), HTTPS normally would be handled **externally** by another tool.\n\nIt could be another container, for example with [Traefik](https://traefik.io/), handling **HTTPS** and **automatic** acquisiti"
+    },
+    {
+      "chunk_id": 41505,
+      "doc_slug": "deployment_docker",
+      "heading": "Load Balancer",
+      "score": 0.6327963471412703,
+      "text_preview": "When using containers, you would normally have some component **listening on the main port**. It could possibly be another container that is also a **TLS Termination Proxy** to handle **HTTPS** or some similar tool.\n\nAs this component would take the **load** of requests and distribute that among the"
+    },
+    {
+      "chunk_id": 41530,
+      "doc_slug": "deployment_https",
+      "heading": "Proxy Forwarded Headers",
+      "score": 0.6289295707857098,
+      "text_preview": "When using a proxy to handle HTTPS, your **application server** (for example Uvicorn via FastAPI CLI) doesn't know anything about the HTTPS process, it communicates with plain HTTP with the **TLS Termination Proxy**.\n\nThis **proxy** would normally set some HTTP headers on the fly before transmitting"
+    },
+    {
+      "chunk_id": 41596,
+      "doc_slug": "tutorial_first-steps",
+      "heading": "Check it",
+      "score": 0.6303666830062866,
+      "text_preview": "Open your browser at [http://127.0.0.1:8000](http://127.0.0.1:8000).\n\nYou will see the JSON response as:\n\n```JSON\n{\"message\": \"Hello World\"}\n```"
+    },
+    {
+      "chunk_id": 41476,
+      "doc_slug": "deployment_concepts",
+      "heading": "Worker Processes and Ports",
+      "score": 0.6210688352584839,
+      "text_preview": "Remember from the docs [About HTTPS](https.md) that only one process can be listening on one combination of port and IP address in a server?\n\nThis is still true.\n\nSo, to be able to have **multiple processes** at the same time, there has to be a **single process listening on a port** that then transm"
+    },
+    {
+      "chunk_id": 41533,
+      "doc_slug": "deployment_manually",
+      "heading": "ASGI Servers",
+      "score": 0.6171954642054727,
+      "text_preview": "Let's go a little deeper into the details.\n\nFastAPI uses a standard for building Python web frameworks and servers called ASGI. FastAPI is an ASGI web framework.\n\nThe main thing you need to run a **FastAPI** application (or any other ASGI application) in a remote server machine is an ASGI server pro"
+    },
+    {
+      "chunk_id": 41523,
+      "doc_slug": "deployment_https",
+      "heading": "TLS with SNI Extension",
+      "score": 0.614881157875061,
+      "text_preview": "**Only one process** in the server can be listening on a specific **port** in a specific **IP address**. There could be other processes listening on other ports in the same IP address, but only one for each combination of IP address and port.\n\nTLS (HTTPS) uses the specific port `443` by default. So "
+    },
+    {
+      "chunk_id": 41522,
+      "doc_slug": "deployment_https",
+      "heading": "TLS Handshake Start",
+      "score": 0.6141719818115234,
+      "text_preview": "The browser would then communicate with that IP address on **port 443** (the HTTPS port).\n\nThe first part of the communication is just to establish the connection between the client and the server and to decide the cryptographic keys they will use, etc.\n\nThis interaction between the client and the s"
+    },
+    {
+      "chunk_id": 41556,
+      "doc_slug": "tutorial_bigger-applications",
+      "heading": "Dependencies",
+      "score": 0.6283968874334365,
+      "text_preview": "We see that we are going to need some dependencies used in several places of the application.\n\nSo we put them in their own `dependencies` module (`app/dependencies.py`).\n\nWe will now use a simple dependency to read a custom `X-Token` header:\n\nWe are using an invented header to simplify this example."
+    },
+    {
+      "chunk_id": 41491,
+      "doc_slug": "deployment_docker",
+      "heading": "Package Requirements",
+      "score": 0.6274920701980591,
+      "text_preview": "When you manage your project with `uv`, its direct dependencies are declared in `pyproject.toml` and the exact resolved versions are stored in `uv.lock`.\n\nYou can add the packages your application needs with:\n\n```console\n$ uv add \"fastapi[standard]\" pydantic\n---> 100%\n```\n\nThe Dockerfile below uses "
+    },
+    {
+      "chunk_id": 41535,
+      "doc_slug": "deployment_manually",
+      "heading": "Install the Server Program",
+      "score": 0.6136397123336792,
+      "text_preview": "When you install FastAPI, it comes with a production server, Uvicorn, and you can start it with the `fastapi run` command.\n\nBut you can also install an ASGI server manually.\n\nAdd the server application to your project.\n\nFor example, to install Uvicorn:\n\n```console\n$ uv add \"uvicorn[standard]\"\n\n---> "
+    },
+    {
+      "chunk_id": 41595,
+      "doc_slug": "tutorial_first-steps",
+      "heading": "First Steps",
+      "score": 0.6487110450479703,
+      "text_preview": "The simplest FastAPI file could look like this:\n\n\nCopy that to a file `main.py`.\n\n\nFastAPI has an [official extension for VS Code](https://marketplace.visualstudio.com/items?itemName=FastAPILabs.fastapi-vscode) (and Cursor), which provides a lot of features, including a path operation explorer, path"
+    },
+    {
+      "chunk_id": 41541,
+      "doc_slug": "deployment_server-workers",
+      "heading": "Containers and Docker",
+      "score": 0.6355127096176147,
+      "text_preview": "In the next chapter about [FastAPI in Containers - Docker](docker.md) I'll explain some strategies you could use to handle the other **deployment concepts**.\n\nI'll show you how to **build your own image from scratch** to run a single Uvicorn process. It is a simple process and is probably what you w"
+    },
+    {
+      "chunk_id": 41542,
+      "doc_slug": "deployment_server-workers",
+      "heading": "Recap",
+      "score": 0.6343346238136292,
+      "text_preview": "You can use multiple worker processes with the `--workers` CLI option with the `fastapi` or `uvicorn` commands to take advantage of **multi-core CPUs**, to run **multiple processes in parallel**.\n\nYou could use these tools and ideas if you are setting up **your own deployment system** while taking c"
+    }
+  ],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "authenticate WebSocket connections FastAPI"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 944.5897999976296
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "websocket"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 893.5495000005176
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "WebSockets"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 987.2384000009333
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "websocket sub-dependencies"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 1367.6040999998804
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "websockets tutorial fastapi"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 1019.9142999990727
+    }
+  ],
+  "status": "failed_step_limit",
+  "error": "No final answer after 5 steps (step limit reached).",
+  "cause_suggested": "step_limit",
+  "cause_confirmed": "step_limit"
+}

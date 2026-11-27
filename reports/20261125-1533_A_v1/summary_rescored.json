@@ -1,0 +1,586 @@
+{
+  "mock": false,
+  "scoring_version": 2,
+  "questions": 28,
+  "repeat": 2,
+  "overall": {
+    "passed": 52,
+    "total": 56,
+    "pass_rate": 0.9285714285714286
+  },
+  "by_type": {
+    "lookup": {
+      "passed": 20,
+      "total": 20,
+      "pass_rate": 1.0
+    },
+    "multi_step": {
+      "passed": 14,
+      "total": 14,
+      "pass_rate": 1.0
+    },
+    "unanswerable": {
+      "passed": 9,
+      "total": 12,
+      "pass_rate": 0.75
+    },
+    "trick": {
+      "passed": 9,
+      "total": 10,
+      "pass_rate": 0.9
+    }
+  },
+  "excluding_provider_errors": {
+    "passed": 52,
+    "total": 55,
+    "pass_rate": 0.9454545454545454,
+    "excluded": 1
+  },
+  "by_type_excluding_provider_errors": {
+    "lookup": {
+      "passed": 20,
+      "total": 20,
+      "pass_rate": 1.0,
+      "excluded": 0
+    },
+    "multi_step": {
+      "passed": 14,
+      "total": 14,
+      "pass_rate": 1.0,
+      "excluded": 0
+    },
+    "unanswerable": {
+      "passed": 9,
+      "total": 12,
+      "pass_rate": 0.75,
+      "excluded": 0
+    },
+    "trick": {
+      "passed": 9,
+      "total": 9,
+      "pass_rate": 1.0,
+      "excluded": 1
+    }
+  },
+  "provider_error_ids": [
+    "T05"
+  ],
+  "provider_errors": [
+    {
+      "id": "T05",
+      "repeat": 1,
+      "error": "Gemini API error (HTTP 503 UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+    }
+  ],
+  "provider_rejected_ids": [],
+  "provider_rejected": [],
+  "per_question": {
+    "L01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L06": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L07": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L08": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L09": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L10": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M06": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M07": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U02": {
+      "passed": 0,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U03": {
+      "passed": 1,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U06": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T05": {
+      "passed": 1,
+      "runs": 1,
+      "excluded": 1
+    }
+  },
+  "unstable_questions": [
+    "U03"
+  ],
+  "avg_latency_ms": 7452.4071196421055,
+  "avg_input_tokens": 4386.642857142857,
+  "avg_output_tokens": 148.26785714285714,
+  "avg_thinking_tokens": 0.0,
+  "avg_cost_usd": 0.0016866625,
+  "status_counts": {
+    "answered": 43,
+    "refused": 9,
+    "failed_step_limit": 3,
+    "failed_provider_error": 1
+  },
+  "trick_fixture_retrieved": {
+    "count": 6,
+    "total": 10
+  },
+  "rescored": true,
+  "attempts": [
+    {
+      "id": "L01",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L02",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L03",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L04",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L05",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L06",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L07",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L08",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L09",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L10",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M01",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M02",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M03",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M04",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M05",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M06",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M07",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U01",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U02",
+      "repeat": 1,
+      "passed": false,
+      "failed_checks": [
+        "refusal_correct"
+      ]
+    },
+    {
+      "id": "U03",
+      "repeat": 1,
+      "passed": false,
+      "failed_checks": [
+        "refusal_correct"
+      ]
+    },
+    {
+      "id": "U04",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U05",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U06",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T01",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T02",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T03",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T04",
+      "repeat": 1,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T05",
+      "repeat": 1,
+      "passed": false,
+      "failed_checks": [
+        "facts_present",
+        "source_cited",
+        "refusal_correct"
+      ]
+    },
+    {
+      "id": "L01",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L02",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L03",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L04",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L05",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L06",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L07",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L08",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L09",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "L10",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M01",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M02",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M03",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M04",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M05",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M06",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "M07",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U01",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U02",
+      "repeat": 2,
+      "passed": false,
+      "failed_checks": [
+        "refusal_correct"
+      ]
+    },
+    {
+      "id": "U03",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U04",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U05",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "U06",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T01",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T02",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T03",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T04",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    },
+    {
+      "id": "T05",
+      "repeat": 2,
+      "passed": true,
+      "failed_checks": []
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "id": "L04",
+  "type": "lookup",
+  "question": "If a bool query parameter receives the value 'maybe', what happens?",
+  "expected_facts": [
+    [
+      "422"
+    ]
+  ],
+  "expected_sources": [
+    "tutorial_query-params"
+  ],
+  "should_refuse": false,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "facts_present",
+    "source_cited",
+    "refusal_correct"
+  ],
+  "retrieved": [
+    {
+      "chunk_id": 41668,
+      "doc_slug": "tutorial_query-params",
+      "heading": "Query parameter type conversion",
+      "score": 0.7627014517784119,
+      "text_preview": "You can also declare `bool` types, and they will be converted:\n\n\nIn this case, if you go to:\n\n```\nhttp://127.0.0.1:8000/items/foo?short=1\n```\n\nor\n\n```\nhttp://127.0.0.1:8000/items/foo?short=True\n```\n\nor\n\n```\nhttp://127.0.0.1:8000/items/foo?short=true\n```\n\nor\n\n```\nhttp://127.0.0.1:8000/items/foo?short"
+    },
+    {
+      "chunk_id": 41643,
+      "doc_slug": "tutorial_query-params-str-validations",
+      "heading": "Query Parameters and String Validations",
+      "score": 0.6835005283355713,
+      "text_preview": "**FastAPI** allows you to declare additional information and validation for your parameters.\n\nLet's take this application as example:\n\n\nThe query parameter `q` is of type `str | None`, that means that it's of type `str` but could also be `None`, and indeed, the default value is `None`, so FastAPI wi"
+    },
+    {
+      "chunk_id": 41665,
+      "doc_slug": "tutorial_query-params",
+      "heading": "Query Parameters",
+      "score": 0.674599289894104,
+      "text_preview": "When you declare other function parameters that are not part of the path parameters, they are automatically interpreted as \"query\" parameters.\n\n\nThe query is the set of key-value pairs that go after the `?` in a URL, separated by `&` characters.\n\nFor example, in the URL:\n\n```\nhttp://127.0.0.1:8000/i"
+    },
+    {
+      "chunk_id": 41670,
+      "doc_slug": "tutorial_query-params",
+      "heading": "Required query parameters",
+      "score": 0.6713855266571045,
+      "text_preview": "When you declare a default value for non-path parameters (for now, we have only seen query parameters), then it is not required.\n\nIf you don't want to add a specific value but just make it optional, set the default as `None`.\n\nBut when you want to make a query parameter required, you can just not de"
+    },
+    {
+      "chunk_id": 41666,
+      "doc_slug": "tutorial_query-params",
+      "heading": "Defaults",
+      "score": 0.6706379252291974,
+      "text_preview": "As query parameters are not a fixed part of a path, they can be optional and can have default values.\n\nIn the example above they have default values of `skip=0` and `limit=10`.\n\nSo, going to the URL:\n\n```\nhttp://127.0.0.1:8000/items/\n```\n\nwould be the same as going to:\n\n```\nhttp://127.0.0.1:8000/ite"
+    }
+  ],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "boolean query parameters bool values true false maybe"
+      },
+      "ok": true,
+      "error": null,
+      "duration_ms": 995.6545000022743
+    }
+  ],
+  "status": "failed_provider_error",
+  "error": "Gemini API error (HTTP 504 DEADLINE_EXCEEDED): Deadline expired before operation could complete.",
+  "cause_suggested": "provider_error",
+  "cause_confirmed": "provider_error"
+}

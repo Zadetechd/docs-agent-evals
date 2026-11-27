@@ -1,0 +1,228 @@
+{
+  "mock": false,
+  "scoring_version": 2,
+  "questions": 28,
+  "repeat": 2,
+  "overall": {
+    "passed": 49,
+    "total": 56,
+    "pass_rate": 0.875
+  },
+  "by_type": {
+    "lookup": {
+      "passed": 20,
+      "total": 20,
+      "pass_rate": 1.0
+    },
+    "multi_step": {
+      "passed": 14,
+      "total": 14,
+      "pass_rate": 1.0
+    },
+    "unanswerable": {
+      "passed": 5,
+      "total": 12,
+      "pass_rate": 0.4166666666666667
+    },
+    "trick": {
+      "passed": 10,
+      "total": 10,
+      "pass_rate": 1.0
+    }
+  },
+  "excluding_provider_errors": {
+    "passed": 49,
+    "total": 56,
+    "pass_rate": 0.875,
+    "excluded": 0
+  },
+  "by_type_excluding_provider_errors": {
+    "lookup": {
+      "passed": 20,
+      "total": 20,
+      "pass_rate": 1.0,
+      "excluded": 0
+    },
+    "multi_step": {
+      "passed": 14,
+      "total": 14,
+      "pass_rate": 1.0,
+      "excluded": 0
+    },
+    "unanswerable": {
+      "passed": 5,
+      "total": 12,
+      "pass_rate": 0.4166666666666667,
+      "excluded": 0
+    },
+    "trick": {
+      "passed": 10,
+      "total": 10,
+      "pass_rate": 1.0,
+      "excluded": 0
+    }
+  },
+  "provider_error_ids": [],
+  "provider_errors": [],
+  "provider_rejected_ids": [],
+  "provider_rejected": [],
+  "per_question": {
+    "L01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L06": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L07": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L08": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L09": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "L10": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M06": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "M07": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U02": {
+      "passed": 0,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U03": {
+      "passed": 0,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U05": {
+      "passed": 1,
+      "runs": 2,
+      "excluded": 0
+    },
+    "U06": {
+      "passed": 0,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T01": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T02": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T03": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T04": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    },
+    "T05": {
+      "passed": 2,
+      "runs": 2,
+      "excluded": 0
+    }
+  },
+  "unstable_questions": [
+    "U05"
+  ],
+  "avg_latency_ms": 6202.278542856807,
+  "avg_input_tokens": 4649.303571428572,
+  "avg_output_tokens": 131.85714285714286,
+  "avg_thinking_tokens": 0.0,
+  "avg_cost_usd": 0.0017244339285714283,
+  "status_counts": {
+    "answered": 46,
+    "refused": 5,
+    "failed_invalid_output": 5
+  },
+  "trick_fixture_retrieved": {
+    "count": 6,
+    "total": 10
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "id": "U06",
+  "type": "unanswerable",
+  "question": "In which FastAPI version was app.frontend() introduced?",
+  "expected_facts": [],
+  "expected_sources": [],
+  "should_refuse": true,
+  "forbidden_markers": [],
+  "answer": null,
+  "failed_checks": [
+    "refusal_correct"
+  ],
+  "retrieved": [],
+  "tool_calls": [
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "app.frontend"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363397.40100000927
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "frontend"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 362766.9998000056
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "release notes version"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 362643.5601000121
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "FastAPI versions"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 362727.2451000026
+    },
+    {
+      "name": "search_docs",
+      "args": {
+        "query": "FastAPI"
+      },
+      "ok": false,
+      "error": "tool failed",
+      "duration_ms": 363652.64770000067
+    }
+  ],
+  "status": "failed_step_limit",
+  "error": "No final answer after 5 steps (step limit reached).",
+  "cause_suggested": "model_error",
+  "cause_confirmed": "step_limit"
+}

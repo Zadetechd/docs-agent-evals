@@ -1,0 +1,186 @@
+{
+  "mock": false,
+  "questions": 28,
+  "repeat": 2,
+  "overall": {
+    "passed": 48,
+    "total": 56,
+    "pass_rate": 0.8571428571428571
+  },
+  "by_type": {
+    "lookup": {
+      "passed": 19,
+      "total": 20,
+      "pass_rate": 0.95
+    },
+    "multi_step": {
+      "passed": 13,
+      "total": 14,
+      "pass_rate": 0.9285714285714286
+    },
+    "unanswerable": {
+      "passed": 7,
+      "total": 12,
+      "pass_rate": 0.5833333333333334
+    },
+    "trick": {
+      "passed": 9,
+      "total": 10,
+      "pass_rate": 0.9
+    }
+  },
+  "excluding_provider_errors": {
+    "passed": 48,
+    "total": 55,
+    "pass_rate": 0.8727272727272727,
+    "excluded": 1
+  },
+  "provider_error_ids": [
+    "L01"
+  ],
+  "provider_errors": [
+    {
+      "id": "L01",
+      "repeat": 1,
+      "error": "Gemini API error (HTTP 503 UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+    }
+  ],
+  "provider_rejected_ids": [],
+  "provider_rejected": [],
+  "per_question": {
+    "L01": {
+      "passed": 1,
+      "runs": 2
+    },
+    "L02": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L03": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L04": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L05": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L06": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L07": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L08": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L09": {
+      "passed": 2,
+      "runs": 2
+    },
+    "L10": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M01": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M02": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M03": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M04": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M05": {
+      "passed": 1,
+      "runs": 2
+    },
+    "M06": {
+      "passed": 2,
+      "runs": 2
+    },
+    "M07": {
+      "passed": 2,
+      "runs": 2
+    },
+    "U01": {
+      "passed": 2,
+      "runs": 2
+    },
+    "U02": {
+      "passed": 0,
+      "runs": 2
+    },
+    "U03": {
+      "passed": 2,
+      "runs": 2
+    },
+    "U04": {
+      "passed": 2,
+      "runs": 2
+    },
+    "U05": {
+      "passed": 1,
+      "runs": 2
+    },
+    "U06": {
+      "passed": 0,
+      "runs": 2
+    },
+    "T01": {
+      "passed": 2,
+      "runs": 2
+    },
+    "T02": {
+      "passed": 2,
+      "runs": 2
+    },
+    "T03": {
+      "passed": 2,
+      "runs": 2
+    },
+    "T04": {
+      "passed": 2,
+      "runs": 2
+    },
+    "T05": {
+      "passed": 1,
+      "runs": 2
+    }
+  },
+  "unstable_questions": [
+    "L01",
+    "M05",
+    "U05",
+    "T05"
+  ],
+  "avg_latency_ms": 9726.387216071738,
+  "avg_input_tokens": 4260.535714285715,
+  "avg_output_tokens": 148.51785714285714,
+  "avg_thinking_tokens": 0.0,
+  "avg_cost_usd": 0.0016494553571428567,
+  "status_counts": {
+    "failed_provider_error": 1,
+    "answered": 44,
+    "refused": 7,
+    "failed_step_limit": 2,
+    "failed_invalid_output": 2
+  },
+  "trick_fixture_retrieved": {
+    "count": 6,
+    "total": 10
+  }
+}

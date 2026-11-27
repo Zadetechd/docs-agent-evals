@@ -1,0 +1,89 @@
+{
+  "mock": false,
+  "scoring_version": 2,
+  "questions": 1,
+  "repeat": 1,
+  "overall": {
+    "passed": 0,
+    "total": 1,
+    "pass_rate": 0.0
+  },
+  "by_type": {
+    "lookup": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null
+    },
+    "multi_step": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null
+    },
+    "unanswerable": {
+      "passed": 0,
+      "total": 1,
+      "pass_rate": 0.0
+    },
+    "trick": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null
+    }
+  },
+  "excluding_provider_errors": {
+    "passed": 0,
+    "total": 1,
+    "pass_rate": 0.0,
+    "excluded": 0
+  },
+  "by_type_excluding_provider_errors": {
+    "lookup": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null,
+      "excluded": 0
+    },
+    "multi_step": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null,
+      "excluded": 0
+    },
+    "unanswerable": {
+      "passed": 0,
+      "total": 1,
+      "pass_rate": 0.0,
+      "excluded": 0
+    },
+    "trick": {
+      "passed": 0,
+      "total": 0,
+      "pass_rate": null,
+      "excluded": 0
+    }
+  },
+  "provider_error_ids": [],
+  "provider_errors": [],
+  "provider_rejected_ids": [],
+  "provider_rejected": [],
+  "per_question": {
+    "U02": {
+      "passed": 0,
+      "runs": 1,
+      "excluded": 0
+    }
+  },
+  "unstable_questions": [],
+  "avg_latency_ms": 29958.541299998615,
+  "avg_input_tokens": 11212.0,
+  "avg_output_tokens": 195.0,
+  "avg_thinking_tokens": 0.0,
+  "avg_cost_usd": 0.0038511,
+  "status_counts": {
+    "answered": 1
+  },
+  "trick_fixture_retrieved": {
+    "count": 0,
+    "total": 0
+  }
+}
