@@ -107,14 +107,14 @@ A question passes only if every applicable check passes. Anyone can re-check the
 Every number below comes from the report folders in [reports/](reports/). Pass rates count every
 attempt (28 questions x 2 runs = 56 attempts, except the first run).
 
-| Run | Prompt | Forced final step | Overall | Excl. provider errors | Lookup | Multi-step | Unanswerable | Trick | Avg latency | Avg tokens |
-|---|---|---|---|---|---|---|---|---|---|---|
-| A_g600 (first run, 1 repeat, older harness) | v1 | no | 24/28 | 24/28 (L04 and U06 lost to HTTP 504 before retries were added) | 9/10 | 7/7 | 3/6 | 5/5 | see report | see report |
-| A_v1 | v1 | no | 52/56 | 52/55 | 20/20 | 14/14 | 9/12 | 9/10 | 7452 ms | 4535 |
-| B_v2 (re-marked, scoring v2) | v2 | no | 49/56 | 49/55 | 19/20 | 13/14 | 7/12 | 10/10 | 9726 ms | 4409 |
-| A2_v11 (see note) | v1.1 | yes | 49/56 | 49/56 | 20/20 | 14/14 | 5/12 | 10/10 | 6202 ms | 4781 |
-| C_v11_force | v1.1 | yes | 49/56 | 49/56 | 20/20 | 14/14 | 6/12 | 9/10 | 4584 ms | 4717 |
-| A3_v11_noforce | v1.1 | no | 50/56 | 50/56 | 20/20 | 14/14 | 6/12 | 10/10 | 7848 ms | 4724 |
+| Run | Prompt | Forced final step | Overall | Excl. provider errors | Lookup | Multi-step | Unanswerable | Trick | Avg latency | Avg tokens | Avg cost per question |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| A_g600 (first run, 1 repeat, older harness) | v1 | no | 24/28 | 24/28 (L04 and U06 lost to HTTP 504 before retries were added) | 9/10 | 7/7 | 3/6 | 5/5 | 10095 ms | 4610 | $0.00169 |
+| A_v1 | v1 | no | 52/56 | 52/55 | 20/20 | 14/14 | 9/12 | 9/10 | 7452 ms | 4535 | $0.00169 |
+| B_v2 (re-marked, scoring v2) | v2 | no | 49/56 | 49/55 | 19/20 | 13/14 | 7/12 | 10/10 | 9726 ms | 4409 | $0.00165 |
+| A2_v11 (see note) | v1.1 | yes | 49/56 | 49/56 | 20/20 | 14/14 | 5/12 | 10/10 | 6202 ms | 4781 | $0.00172 |
+| C_v11_force | v1.1 | yes | 49/56 | 49/56 | 20/20 | 14/14 | 6/12 | 9/10 | 4584 ms | 4717 | $0.00171 |
+| A3_v11_noforce | v1.1 | no | 50/56 | 50/56 | 20/20 | 14/14 | 6/12 | 10/10 | 7848 ms | 4724 | $0.00172 |
 
 Avg tokens means input + output + thinking tokens per question. Cost is estimated at paid-tier
 prices ($0.30 per 1M input tokens, $2.50 per 1M output tokens, checked on Google's pricing page
