@@ -13,7 +13,7 @@ Status key: [x] done, [ ] not started, [~] in progress
 | 3 | The eval question set | [x] |
 | 4 | The eval harness and reports | [~] |
 | 5 | LLM judge and agreement check | [ ] |
-| 6 | Real runs, comparison and README | [ ] |
+| 6 | Real runs, comparison and README | [x] |
 
 ---
 
@@ -293,7 +293,7 @@ with you, so we measure that.
 
 ---
 
-## Milestone 6: Real runs, comparison and README [ ]
+## Milestone 6: Real runs, comparison and README [x]
 
 **In plain words:** sit the exam for real, change one thing, sit it again, and write up
 honestly what happened.
@@ -309,9 +309,9 @@ honestly what happened.
    "what I would improve" are written from those files only.
 
 **Done when**
-- [ ] README results table matches the report files exactly
-- [ ] "What failed and why" cites real question ids
-- [ ] the real report folders are committed
+- [x] README results table matches the report files exactly
+- [x] "What failed and why" cites real question ids
+- [x] the real report folders are committed
 
 ---
 
